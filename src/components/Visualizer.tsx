@@ -114,6 +114,31 @@ useEffect(() => {
           }}
         />
       </div>
+      
+<div className="array-visualizer">
+  <div className="array-heading">
+    <h3>Array Visualization</h3>
+    <span>nums[]</span>
+  </div>
+
+  <div className="array-cells">
+    {[-2, 3, -4].map((num, index) => (
+      <div
+        key={index}
+        className={`array-cell ${
+          executionSteps[currentStep].i === index ? 'selected' : ''
+        }`}
+      >
+        <span className="array-index">{index}</span>
+        <strong>{num}</strong>
+      </div>
+    ))}
+  </div>
+
+  <p className="array-status">
+    Currently accessing index: {executionSteps[currentStep].i}
+  </p>
+</div>
 
       <div className="execution-panel">
         <h3>Execution Controls</h3>
