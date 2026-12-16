@@ -7,31 +7,42 @@ from typing import Any
 class VariableState:
     value: Any = None
     initialized: bool = False
+    type: str = "unknown"
 
 
 @dataclass
 class ExecutionStep:
+    step_index: int
     line: int
     event: str
     variables: dict[str, VariableState] = field(default_factory=dict)
+    function: str = "main"
+    description: str = ""
 
 
 @dataclass
 class ExecutionTrace:
     status: str
     steps: list[ExecutionStep] = field(default_factory=list)
+    error: str | None = None
 
     def to_dict(self):
         return {
             "status": self.status,
+            "error": self.error,
+            "total_steps": len(self.steps),
             "steps": [
                 {
+                    "step_index": step.step_index,
                     "line": step.line,
                     "event": step.event,
+                    "function": step.function,
+                    "description": step.description,
                     "variables": {
                         name: {
                             "value": variable.value,
                             "initialized": variable.initialized,
+                            "type": variable.type,
                         }
                         for name, variable in step.variables.items()
                     },

@@ -1,6 +1,7 @@
 
 import re
-from tracing.engine import (
+
+from .engine import (
     ExecutionStep,
     ExecutionTrace,
     VariableState,
@@ -12,20 +13,26 @@ def parse_gdb_output(output: str) -> ExecutionTrace:
     current_variables = {}
     current_step = None
 
+    def save_snapshot():
+        if current_step is not None:
+            steps.append(
+                ExecutionStep(
+                    step_index=current_step,
+                    line=0,
+                    event="locals_snapshot",
+                    variables=current_variables.copy(),
+                    function="main",
+                    description="GDB local-variable snapshot",
+                )
+            )
+
     for raw_line in output.splitlines():
         line = raw_line.strip()
 
         marker = re.match(r"^ALGO_STEP_(\d+)$", line)
 
         if marker:
-            if current_step is not None:
-                steps.append(
-                    ExecutionStep(
-                        line=current_step,
-                        event="locals_snapshot",
-                        variables=current_variables.copy(),
-                    )
-                )
+            save_snapshot()
 
             current_step = int(marker.group(1))
             current_variables = {}
@@ -43,16 +50,10 @@ def parse_gdb_output(output: str) -> ExecutionTrace:
             current_variables[name] = VariableState(
                 value=value,
                 initialized=False,
+                type="unknown",
             )
 
-    if current_step is not None:
-        steps.append(
-            ExecutionStep(
-                line=current_step,
-                event="locals_snapshot",
-                variables=current_variables.copy(),
-            )
-        )
+    save_snapshot()
 
     return ExecutionTrace(
         status="completed",
