@@ -812,4 +812,33 @@ button {
   opacity: 0.6;
   cursor: not-allowed;
 }
+/* C++ Execution Result */
 
+.execution-result {
+  margin-top: 18px;
+  padding: 16px;
+  background: #111827;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  color: #4ec9b0;
+}
+
+.execution-result p {
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.execution-result pre {
+  background: #0d1117;
+  padding: 14px;
+  border-radius: 6px;
+  color: #d4d4d4;
+  font-family: monospace;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.execution-result .execution-error {
+  color: #ff6b6b;
+  border: 1px solid #7f3030;
+}

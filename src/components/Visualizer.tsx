@@ -31,13 +31,16 @@ function Visualizer() {
 
 const [sending, setSending] = useState(false)
 const [apiMessage, setApiMessage] = useState('')
+const [executionOutput, setExecutionOutput] = useState('')
+const [executionError, setExecutionError] = useState('')
+const [executionStatus, setExecutionStatus] = useState('')
 
 const sendCodeToBackend = async () => {
   setSending(true)
   setApiMessage('')
 
   try {
-    const response = await fetch('http://127.0.0.1:8000/code/prepare', {
+    const response = await fetch('http://127.0.0.1:8000/code/run', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -55,7 +58,10 @@ const sendCodeToBackend = async () => {
       throw new Error(data.detail || 'Failed to submit code')
     }
 
-    setApiMessage(data.message)
+setExecutionStatus(data.status ?? '')
+setExecutionOutput(data.output ?? '')
+setExecutionError(data.error ?? '')
+setApiMessage('')
   } catch (error) {
     setApiMessage(
       error instanceof Error ? error.message : 'Backend connection failed'
@@ -171,6 +177,17 @@ useEffect(() => {
     <p className="backend-message">{apiMessage}</p>
   )}
 </div>
+{executionStatus && (
+  <div className="execution-result">
+    <p>Status: {executionStatus}</p>
+
+    <pre>{executionOutput || 'No output'}</pre>
+
+    {executionError && (
+      <pre className="execution-error">{executionError}</pre>
+    )}
+  </div>
+)}
 
 <div className="flow-visualizer">
   <div className="array-heading">
