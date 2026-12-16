@@ -788,3 +788,28 @@ button {
   font-size: 12px;
   line-height: 1.7;
 }
+
+/* Backend Connection */
+
+.backend-controls {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+.backend-message {
+  color: #4ec9b0;
+  font-size: 12px;
+  padding: 10px 14px;
+  background: #16342f;
+  border: 1px solid #245c50;
+  border-radius: 6px;
+}
+
+.backend-controls button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+

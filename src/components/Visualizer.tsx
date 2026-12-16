@@ -29,6 +29,43 @@ function Visualizer() {
   const [code, setCode] = useState(initialCode)
   const [currentStep, setCurrentStep] = useState(0)
 
+const [sending, setSending] = useState(false)
+const [apiMessage, setApiMessage] = useState('')
+
+const sendCodeToBackend = async () => {
+  setSending(true)
+  setApiMessage('')
+
+  try {
+    const response = await fetch('http://127.0.0.1:8000/code/prepare', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        code: code,
+        input: '',
+        language: 'cpp',
+      }),
+    })
+
+    const data = await response.json()
+
+    if (!response.ok) {
+      throw new Error(data.detail || 'Failed to submit code')
+    }
+
+    setApiMessage(data.message)
+  } catch (error) {
+    setApiMessage(
+      error instanceof Error ? error.message : 'Backend connection failed'
+    )
+  } finally {
+    setSending(false)
+  }
+}
+
+
 const executionSteps = [
   {
     line: 8,
@@ -120,6 +157,21 @@ useEffect(() => {
           }}
         />
       </div>
+
+<div className="backend-controls">
+  <button
+    className="primary-button"
+    onClick={sendCodeToBackend}
+    disabled={sending}
+  >
+    {sending ? 'Sending...' : 'Send to C++ Engine'}
+  </button>
+
+  {apiMessage && (
+    <p className="backend-message">{apiMessage}</p>
+  )}
+</div>
+
 <div className="flow-visualizer">
   <div className="array-heading">
     <h3>Execution Flow</h3>
