@@ -17,6 +17,7 @@ import {
 import './App.css'
 import { useState } from 'react'
 import Visualizer from './components/Visualizer'
+import AIExplainer from './components/AIExplainer'
 
 function App() {
   const [activePage, setActivePage] = useState('Home')
@@ -79,6 +80,8 @@ function App() {
 
         {activePage === 'Visualizer' ? (
   <Visualizer />
+) : activePage === 'AI Explainer' ? (
+  <AIExplainer />
 ) : (
   <section className="dashboard">
 
