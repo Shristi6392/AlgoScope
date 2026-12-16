@@ -31,29 +31,35 @@ function Visualizer() {
 
 const executionSteps = [
   {
-    line: 7,
+    line: 8,
     i: 0,
     current: -2,
     maxProd: -2,
     minProd: -2,
-    explanation: 'Initialize maxProd and minProd with the first element.'
+    calculation: 'Initialize',
+    explanation:
+      'Start with the first element. Both maxProd and minProd are initialized to -2.',
   },
   {
-    line: 10,
+    line: 11,
     i: 1,
     current: 3,
     maxProd: 3,
     minProd: -6,
-    explanation: '3 × -2 = -6. The maximum is 3 and minimum is -6.'
+    calculation: '3 × (-2) = -6',
+    explanation:
+      'Compare 3, 3 × previous max (-2), and 3 × previous min (-2). The maximum is 3 and minimum is -6.',
   },
   {
-    line: 10,
+    line: 11,
     i: 2,
     current: -4,
     maxProd: 24,
     minProd: -12,
-    explanation: 'Negative number reverses the roles. Maximum becomes 24 and minimum becomes -12.'
-  }
+    calculation: '(-4) × (-6) = 24',
+    explanation:
+      'A negative number can turn the previous minimum into the new maximum. Here, (-4) × (-6) = 24.',
+  },
 ]
 useEffect(() => {
   if (!editorRef.current) return
@@ -200,164 +206,43 @@ useEffect(() => {
     <SkipForward size={15} /> Forward
   </button>
 </div>
+<div className="step-display">
+  <h3>Live Variables</h3>
 
-
-
-import {
-  Code2,
-  House,
-  Workflow,
-  Bot,
-  Lightbulb,
-  ChartNoAxesColumn,
-  Settings,
-  Search,
-  Play,
-  PanelLeft,
-  Bug,
-  GitCompareArrows,
-} from 'lucide-react'
-
-import './App.css'
-import { useState } from 'react'
-import Visualizer from './components/Visualizer'
-
-function App() {
-  const [activePage, setActivePage] = useState('Home')
-  return (
-    <div className="app-container">
-
-      {/* Sidebar */}
-      <aside className="sidebar">
-        <div className="logo">
-          <Code2 size={25} />
-          <span>Algo<span className="logo-highlight">Scope</span></span>
-        </div>
-
-        <div className="sidebar-label">WORKSPACE</div>
-
-        
-<nav>
-  {[
-    { name: 'Home', icon: House },
-    { name: 'Visualizer', icon: Workflow },
-    { name: 'AI Explainer', icon: Bot },
-    { name: 'Smart Hints', icon: Lightbulb },
-    { name: 'Error Detective', icon: Bug },
-    { name: 'Compare Solutions', icon: GitCompareArrows },
-    { name: 'Progress', icon: ChartNoAxesColumn },
-  ].map(({ name, icon: Icon }) => (
-    <div
-      key={name}
-      className={`nav-item ${activePage === name ? 'active' : ''}`}
-      onClick={() => setActivePage(name)}
-    >
-      <Icon size={18} />
-      {name}
+  <div className="variable-grid">
+    <div className="variable-card">
+      <span>Current Index (i)</span>
+      <strong>{executionSteps[currentStep].i}</strong>
     </div>
-  ))}
-</nav>
 
-
-        <div className="sidebar-bottom">
-          <Settings size={18} /> Settings
-        </div>
-      </aside>
-
-      {/* Main workspace */}
-      <main className="main-workspace">
-
-        <header className="topbar">
-          <div className="breadcrumb">
-            <PanelLeft size={17} />
-            <span>Workspace</span>
-            <span>/</span>
-            <span className="current-page">Home</span>
-          </div>
-
-          <div className="topbar-right">
-            <span className="status-dot"></span>
-            Ready to code
-          </div>
-        </header>
-
-        {activePage === 'Visualizer' ? (
-  <Visualizer />
-) : (
-  <section className="dashboard">
-
-          <div className="welcome-section">
-            <span className="eyebrow">YOUR DSA LEARNING WORKSPACE</span>
-            <h1>Think in algorithms.<br />
-              <span>Visualize every step.</span>
-            </h1>
-            <p>
-              Understand your code execution, debug your logic
-              and master DSA with AI.
-            </p>
-          </div>
-
-          <div className="problem-card">
-            <div className="card-heading">
-              <div>
-                <span className="eyebrow">CURRENT SESSION</span>
-                <h2>Start exploring your code</h2>
-              </div>
-              <Code2 size={24} />
-            </div>
-
-            <div className="problem-placeholder">
-              <Search size={20} />
-              <span>Waiting for a LeetCode problem...</span>
-            </div>
-
-            <div className="action-row">
-              <button className="primary-button">
-                <Play size={16} /> Start Visualizing
-              </button>
-              <span className="language-tag">C++</span>
-            </div>
-          </div>
-
-          <div className="section-heading">
-            <h2>Your learning tools</h2>
-            <span>EXPLORE FEATURES</span>
-          </div>
-
-          <div className="feature-grid">
-            <div className="feature-card">
-              <Workflow size={23} />
-              <h3>Code Visualizer</h3>
-              <p>Watch variables change at every execution step.</p>
-            </div>
-
-            <div className="feature-card">
-              <Bot size={23} />
-              <h3>AI Explainer</h3>
-              <p>Break down complex logic into simple explanations.</p>
-            </div>
-
-            <div className="feature-card">
-              <Lightbulb size={23} />
-              <h3>Smart Hints</h3>
-              <p>Get progressive hints without revealing the answer.</p>
-            </div>
-
-            <div className="feature-card">
-              <Bug size={23} />
-              <h3>Error Detective</h3>
-              <p>Find logical mistakes and understand why they happen.</p>
-            </div>
-          </div>
-
-        </section>
-)}
-      </main>
+    <div className="variable-card">
+      <span>Current Number</span>
+      <strong>{executionSteps[currentStep].current}</strong>
     </div>
-  )
-}
 
-export default App
+    <div className="variable-card">
+      <span>maxProd</span>
+      <strong>{executionSteps[currentStep].maxProd}</strong>
+    </div>
+
+    <div className="variable-card">
+      <span>minProd</span>
+      <strong>{executionSteps[currentStep].minProd}</strong>
+    </div>
+  </div>
+
+  <div className="execution-explanation">
+    <span className="calculation-label">CALCULATION</span>
+    <h4>{executionSteps[currentStep].calculation}</h4>
+    <p>{executionSteps[currentStep].explanation}</p>
+  </div>
+
+  <p className="step-counter">
+    Step {currentStep + 1} of {executionSteps.length}
+  </p>
+</div>
+
+
      
 <div className="step-display">
   <h3>Live Variables</h3>
