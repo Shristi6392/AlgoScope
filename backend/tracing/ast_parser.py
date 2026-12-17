@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import subprocess
+import re
 
 
 
@@ -329,6 +330,33 @@ def parse_cpp_ast(cpp_file):
 
         return None
 
+    container_types = {
+        "vector": "sequence",
+        "list": "sequence",
+        "deque": "sequence",
+        "stack": "stack",
+        "queue": "queue",
+        "priority_queue": "priority_queue",
+        "map": "ordered_associative",
+        "unordered_map": "unordered_associative",
+        "set": "ordered_associative",
+        "unordered_set": "unordered_associative",
+    }
+
+    def get_container_type(type_name):
+        if not type_name:
+            return None
+
+        cleaned = re.sub(r"\b(const|volatile)\b|[&*]", "", type_name)
+
+        match = re.search(
+            r"(?:^|::)(vector|list|deque|stack|queue|priority_queue|"
+            r"map|unordered_map|set|unordered_set)\s*<",
+            cleaned,
+        )
+
+        return match.group(1) if match else None
+
     def walk(node):
         if not isinstance(node, dict):
             return
@@ -429,6 +457,19 @@ def parse_cpp_ast(cpp_file):
 
         elif kind == "VarDecl" and node.get("name"):
             variable_type = node.get("type", {}).get("qualType", "")
+
+            container_name = get_container_type(variable_type)
+
+            if container_name:
+                declarations.append({
+                    "kind": "container_declaration",
+                    "name": node["name"],
+                    "type": variable_type,
+                    "container": container_name,
+                    "category": container_types[container_name],
+                    **location,
+                    **source_range,
+                })
 
             declarations.append({
                 "kind": "variable",
@@ -534,6 +575,40 @@ def parse_cpp_ast(cpp_file):
                     **location,
                     **source_range,
                 })
+
+        elif kind == "CXXMemberCallExpr":
+            children = node.get("inner", [])
+            member_expr = next(
+                (
+                    child for child in children
+                    if isinstance(child, dict)
+                    and child.get("kind") == "MemberExpr"
+                ),
+                None,
+            )
+
+            if member_expr:
+                operation = member_expr.get("name")
+                supported_operations = {
+                    "push", "push_back", "emplace", "emplace_back",
+                    "pop", "pop_back", "top", "front", "back",
+                    "insert", "erase", "find", "count", "contains",
+                    "clear", "empty", "size", "at", "begin", "end",
+                }
+
+                if operation in supported_operations:
+                    base_children = member_expr.get("inner", [])
+
+                    declarations.append({
+                        "kind": "container_operation",
+                        "name": operation,
+                        "container_variable": (
+                            find_decl_name(base_children[0])
+                            if base_children else None
+                        ),
+                        **location,
+                        **source_range,
+                    })
 
         elif kind == "MemberExpr":
             declarations.append({
