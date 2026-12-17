@@ -13,6 +13,7 @@ def build_runtime_header(trace_path):
 #include <cstddef>
 #include <fstream>
 #include <map>
+#include <stack>
 #include <vector>
 
 namespace algoscope_runtime {
@@ -81,6 +82,36 @@ namespace algoscope_runtime {
         }
     }
 
+    inline void emit_int_stack(
+        const char* name,
+        const std::stack<int>& values,
+        int line,
+        const char* operation
+    ) {
+        std::stack<int> snapshot = values;
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+
+        if (trace) {
+            trace << "{\"event\":\"stack_update\","
+                  << "\"name\":\"" << name << "\","
+                  << "\"values\":[";
+
+            bool first = true;
+            while (!snapshot.empty()) {
+                if (!first) {
+                    trace << ",";
+                }
+                trace << snapshot.top();
+                snapshot.pop();
+                first = false;
+            }
+
+            trace << "],\"line\":" << line
+                  << ",\"operation\":\"" << operation << "\"}"
+                  << '\n';
+        }
+    }
+
     inline void emit_int_vector(
         const char* name,
         const std::vector<int>& values,
@@ -142,6 +173,14 @@ def is_supported_int_vector(type_name):
     normalized = " ".join(type_name.split())
     return re.fullmatch(
         r"(?:std::)?vector\s*<\s*int\s*>",
+        normalized,
+    ) is not None
+
+
+def is_supported_int_stack(type_name):
+    normalized = " ".join(type_name.split())
+    return re.fullmatch(
+        r"(?:class\s+)?(?:std::)?stack\s*<\s*int\s*>",
         normalized,
     ) is not None
 
@@ -208,6 +247,14 @@ def instrument_cpp_source(
         and is_supported_int_vector(record.get("type", ""))
     }
 
+    supported_stacks = {
+        record["name"]: record
+        for record in records
+        if record.get("kind") == "variable"
+        and record.get("name")
+        and is_supported_int_stack(record.get("type", ""))
+    }
+
     edits = {}
 
     def add_hook(position, hook):
@@ -229,6 +276,13 @@ def instrument_cpp_source(
     def add_vector_hook(position, name, line, operation):
         hook = (
             f'\nalgoscope_runtime::emit_int_vector('
+            f'"{name}", {name}, {line}, "{operation}");\n'
+        )
+        add_hook(position, hook)
+
+    def add_stack_hook(position, name, line, operation):
+        hook = (
+            f'\nalgoscope_runtime::emit_int_stack('
             f'"{name}", {name}, {line}, "{operation}");\n'
         )
         add_hook(position, hook)
@@ -288,6 +342,30 @@ def instrument_cpp_source(
                 and variable_end <= end
             ):
                 add_vector_hook(
+                    end, name, statement.get("line", 0), "initialize"
+                )
+
+    for statement in declaration_statements:
+        start = statement.get("start_offset")
+        end = statement.get("end_exclusive")
+
+        if start is None or end is None:
+            continue
+
+        if not is_simple_statement(source_bytes, start):
+            continue
+
+        for name, variable in supported_stacks.items():
+            variable_start = variable.get("start_offset")
+            variable_end = variable.get("end_exclusive")
+
+            if (
+                variable_start is not None
+                and variable_end is not None
+                and start <= variable_start
+                and variable_end <= end
+            ):
+                add_stack_hook(
                     end, name, statement.get("line", 0), "initialize"
                 )
 
@@ -453,6 +531,41 @@ def instrument_cpp_source(
             add_variable_hook(
                 statement_end, name, record.get("line", 0)
             )
+
+    # Capture stack contents after push() and pop() operations.
+    for record in records:
+        if record.get("kind") != "container_operation":
+            continue
+
+        operation = record.get("name")
+        name = record.get("container_variable")
+
+        if operation not in {"push", "pop"}:
+            continue
+
+        if not name or name not in supported_stacks:
+            continue
+
+        start = record.get("start_offset")
+        end = record.get("end_exclusive")
+
+        if start is None or end is None:
+            continue
+
+        if not is_simple_statement(source_bytes, start):
+            continue
+
+        statement_end = find_statement_end(source_bytes, end)
+
+        if statement_end is None:
+            continue
+
+        add_stack_hook(
+            statement_end,
+            name,
+            record.get("line", 0),
+            operation,
+        )
 
     # Capture vector contents after push_back and pop_back operations.
     for record in records:

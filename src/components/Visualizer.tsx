@@ -339,49 +339,73 @@ function Visualizer() {
             )}
           </div>
 
-          {arrayEntries.map(([name, variable]) => (
-            <div className="array-visualizer" key={name}>
-              <div className="array-heading">
-                <h3>
-                  {variable.type === 'vector<int>'
-                    ? 'Vector Visualization'
-                    : 'Array Visualization'}
-                </h3>
-                <span>
-                  {variable.type === 'vector<int>'
-                    ? `${name} (vector)`
-                    : `${name}[]`}
-                </span>
-              </div>
+          {arrayEntries.map(([name, variable]) => {
+            const isStack = variable.type === 'stack<int>'
+            const isVector = variable.type === 'vector<int>'
+            const values = variable.value as unknown[]
 
-              <div className="array-cells">
-                {(variable.value as unknown[]).map((value, index) => (
-                  <div
-                    key={index}
-                    className={`array-cell ${
-                      activeStep?.changed_index === index
-                        ? 'selected'
-                        : ''
-                    }`}
-                  >
-                    <span className="array-index">{index}</span>
-                    <strong>{formatValue(value)}</strong>
-                  </div>
-                ))}
-              </div>
+            return (
+              <div className="array-visualizer" key={name}>
+                <div className="array-heading">
+                  <h3>
+                    {isStack
+                      ? 'Stack Visualization'
+                      : isVector
+                        ? 'Vector Visualization'
+                        : 'Array Visualization'}
+                  </h3>
+                  <span>
+                    {isStack
+                      ? `${name} (stack)`
+                      : isVector
+                        ? `${name} (vector)`
+                        : `${name}[]`}
+                  </span>
+                </div>
 
-              <p className="array-status">
-                {variable.type === 'vector<int>'
-                  ? activeStep?.event === 'vector_update'
-                    ? activeStep.description
-                    : 'Current vector state'
-                  : activeStep?.changed_index !== null &&
-                      activeStep?.changed_index !== undefined
-                    ? `Changed index: ${activeStep.changed_index}`
-                    : 'Array initialized'}
-              </p>
-            </div>
-          ))}
+                <div className={`array-cells ${isStack ? 'stack-cells' : ''}`}>
+                  {values.length === 0 && isStack ? (
+                    <div className="stack-empty">Stack is empty</div>
+                  ) : (
+                    values.map((value, index) => (
+                      <div
+                        key={index}
+                        className={`array-cell ${isStack ? 'stack-cell' : ''} ${
+                          isStack && index === 0 && activeStep?.event === 'stack_update'
+                            ? 'selected'
+                            : !isStack && activeStep?.changed_index === index
+                              ? 'selected'
+                              : ''
+                        }`}
+                      >
+                        {isStack && index === 0 ? (
+                          <span className="stack-top-label">TOP</span>
+                        ) : (
+                          <span className="array-index">{index}</span>
+                        )}
+                        <strong>{formatValue(value)}</strong>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <p className="array-status">
+                  {isStack
+                    ? activeStep?.event === 'stack_update'
+                      ? activeStep.description
+                      : 'Current stack state (top to bottom)'
+                    : isVector
+                      ? activeStep?.event === 'vector_update'
+                        ? activeStep.description
+                        : 'Current vector state'
+                      : activeStep?.changed_index !== null &&
+                          activeStep?.changed_index !== undefined
+                        ? `Changed index: ${activeStep.changed_index}`
+                        : 'Array initialized'}
+                </p>
+              </div>
+            )
+          })}
 
           <div className="execution-panel">
             <h3>Execution Controls</h3>
