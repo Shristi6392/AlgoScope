@@ -3,6 +3,117 @@ import json
 import subprocess
 
 
+
+
+def find_preprocessor_directives(source_bytes):
+    import re
+
+    declarations = []
+    lines = source_bytes.splitlines(keepends=True)
+
+    offset = 0
+    pending = b""
+    pending_offset = 0
+    pending_line = 1
+
+    pattern = re.compile(
+        rb"^[ \t]*#[ \t]*"
+        rb"(define|include|ifdef|ifndef|if|elif|else|endif|undef)\b"
+        rb"(.*)$",
+        re.DOTALL,
+    )
+
+    for line_number, line in enumerate(lines, 1):
+        if not pending:
+            pending_offset = offset
+            pending_line = line_number
+
+        pending += line
+        offset += len(line)
+
+        if line.rstrip(b"\r\n").endswith(b"\\"):
+            continue
+
+        raw = pending
+        pending = b""
+
+        match = pattern.match(raw.strip())
+        if not match:
+            continue
+
+        directive = match.group(1).decode()
+        argument = match.group(2).strip()
+
+        record = {
+            "line": pending_line,
+            "start_offset": pending_offset,
+            "end_offset": pending_offset + len(raw) - 1,
+            "end_token_length": 1,
+            "end_exclusive": pending_offset + len(raw),
+            "source_text": raw.decode("utf-8", errors="replace").strip(),
+        }
+
+        if directive == "define":
+            macro = re.match(
+                rb"([A-Za-z_][A-Za-z0-9_]*)(\([^)]*\))?(?:[ \t]+(.*))?$",
+                argument,
+                re.DOTALL,
+            )
+            if not macro:
+                continue
+
+            parameters = macro.group(2)
+            replacement = macro.group(3) or b""
+
+            record.update({
+                "kind": "macro_definition",
+                "name": macro.group(1).decode(),
+                "macro_type": "function_like" if parameters is not None else "object_like",
+                "parameters": parameters[1:-1].decode().strip() if parameters is not None else None,
+                "replacement": replacement.decode("utf-8", errors="replace").strip(),
+            })
+
+        elif directive == "include":
+            record.update({
+                "kind": "include_directive",
+                "target": argument.decode("utf-8", errors="replace").strip(),
+            })
+
+        elif directive == "undef":
+            record.update({
+                "kind": "macro_undefinition",
+                "name": argument.decode("utf-8", errors="replace").strip(),
+            })
+
+        else:
+            record.update({
+                "kind": "conditional_directive",
+                "directive": directive,
+                "expression": argument.decode("utf-8", errors="replace").strip(),
+            })
+
+        declarations.append(record)
+
+    if pending:
+        match = pattern.match(pending.strip())
+        if match:
+            directive = match.group(1).decode()
+            argument = match.group(2).strip()
+            if directive in ("ifdef", "ifndef", "if", "elif", "else", "endif"):
+                declarations.append({
+                    "kind": "conditional_directive",
+                    "directive": directive,
+                    "expression": argument.decode("utf-8", errors="replace").strip(),
+                    "line": pending_line,
+                    "start_offset": pending_offset,
+                    "end_offset": pending_offset + len(pending) - 1,
+                    "end_token_length": 1,
+                    "end_exclusive": pending_offset + len(pending),
+                })
+
+    return declarations
+
+
 def parse_cpp_ast(cpp_file):
     cpp_path = Path(cpp_file).resolve()
 
@@ -564,5 +675,7 @@ def parse_cpp_ast(cpp_file):
                                         **get_location(parameter),
                                         **get_source_range(parameter),
                                     })
+
+    declarations.extend(find_preprocessor_directives(source_bytes))
 
     return declarations
