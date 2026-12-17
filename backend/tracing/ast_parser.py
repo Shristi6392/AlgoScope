@@ -14,12 +14,9 @@ def parse_cpp_ast(cpp_file):
 
     result = subprocess.run(
         [
-            "clang++",
-            "-std=c++17",
-            "-Xclang",
-            "-ast-dump=json",
-            "-fsyntax-only",
-            str(cpp_path),
+            "clang++", "-std=c++17",
+            "-Xclang", "-ast-dump=json",
+            "-fsyntax-only", str(cpp_path),
         ],
         capture_output=True,
         text=True,
@@ -34,7 +31,6 @@ def parse_cpp_ast(cpp_file):
     def unwrap_location(location):
         if not isinstance(location, dict):
             return {}
-
         return (
             location.get("expansionLoc")
             or location.get("spellingLoc")
@@ -45,8 +41,9 @@ def parse_cpp_ast(cpp_file):
         location = unwrap_location(node.get("loc", {}))
 
         if not location:
-            source_range = node.get("range", {})
-            location = unwrap_location(source_range.get("begin", {}))
+            location = unwrap_location(
+                node.get("range", {}).get("begin", {})
+            )
 
         offset = location.get("offset")
         line = location.get("line")
@@ -54,20 +51,16 @@ def parse_cpp_ast(cpp_file):
         if line is None and offset is not None:
             line = source_bytes[:offset].count(b"\n") + 1
 
-        return {
-            "line": line,
-            "offset": offset,
-        }
+        return {"line": line, "offset": offset}
 
     def get_source_range(node):
         source_range = node.get("range", {})
-
         start = unwrap_location(source_range.get("begin", {}))
         end = unwrap_location(source_range.get("end", {}))
 
         start_offset = start.get("offset")
         end_offset = end.get("offset")
-        end_token_length = end.get("tokLen", 1)
+        token_length = end.get("tokLen", 1)
 
         if start_offset is None or end_offset is None:
             return {
@@ -80,9 +73,53 @@ def parse_cpp_ast(cpp_file):
         return {
             "start_offset": start_offset,
             "end_offset": end_offset,
-            "end_token_length": end_token_length,
-            "end_exclusive": end_offset + end_token_length,
+            "end_token_length": token_length,
+            "end_exclusive": end_offset + token_length,
         }
+
+    def is_user_source(node):
+        location = unwrap_location(node.get("loc", {}))
+
+        if not location:
+            location = unwrap_location(
+                node.get("range", {}).get("begin", {})
+            )
+
+        if location.get("includedFrom"):
+            return False
+
+        source_range = get_source_range(node)
+        start = source_range["start_offset"]
+        end = source_range["end_offset"]
+
+        return (
+            start is not None
+            and end is not None
+            and 0 <= start < source_length
+            and 0 <= end < source_length
+        )
+
+    def find_user_records(node):
+        records = []
+
+        def search(current):
+            if not isinstance(current, dict):
+                return
+
+            if current.get("kind") in ("RecordDecl", "CXXRecordDecl"):
+                if (
+                    current.get("name")
+                    and current.get("completeDefinition")
+                    and not current.get("isImplicit", False)
+                    and is_user_source(current)
+                ):
+                    records.append(current)
+
+            for child in current.get("inner", []):
+                search(child)
+
+        search(node)
+        return records
 
     def find_user_functions(node):
         functions = []
@@ -91,27 +128,14 @@ def parse_cpp_ast(cpp_file):
             if not isinstance(current, dict):
                 return
 
-            if current.get("kind") == "FunctionDecl":
-                children = current.get("inner", [])
-
+            if current.get("kind") in ("FunctionDecl", "CXXMethodDecl"):
                 has_body = any(
-                    child.get("kind") == "CompoundStmt"
-                    for child in children
-                    if isinstance(child, dict)
+                    isinstance(child, dict)
+                    and child.get("kind") == "CompoundStmt"
+                    for child in current.get("inner", [])
                 )
 
-                source_range = get_source_range(current)
-
-                start = source_range["start_offset"]
-                end = source_range["end_offset"]
-
-                if (
-                    has_body
-                    and start is not None
-                    and end is not None
-                    and 0 <= start < source_length
-                    and 0 <= end < source_length
-                ):
+                if has_body and is_user_source(current):
                     functions.append(current)
 
             for child in current.get("inner", []):
@@ -125,11 +149,24 @@ def parse_cpp_ast(cpp_file):
             return None
 
         if node.get("kind") == "DeclRefExpr":
-            referenced = node.get("referencedDecl", {})
-            return referenced.get("name")
+            return node.get("referencedDecl", {}).get("name")
 
         for child in node.get("inner", []):
             name = find_callee_name(child)
+            if name:
+                return name
+
+        return None
+
+    def find_decl_name(node):
+        if not isinstance(node, dict):
+            return None
+
+        if node.get("kind") == "DeclRefExpr":
+            return node.get("referencedDecl", {}).get("name")
+
+        for child in node.get("inner", []):
+            name = find_decl_name(child)
             if name:
                 return name
 
@@ -144,20 +181,95 @@ def parse_cpp_ast(cpp_file):
         source_range = get_source_range(node)
 
         if kind == "ParmVarDecl" and node.get("name"):
+            parameter_type = node.get("type", {}).get("qualType", "")
+
             declarations.append({
                 "kind": "parameter",
-                "name": node.get("name"),
+                "name": node["name"],
+                "type": parameter_type,
+                **location,
+                **source_range,
+            })
+
+            if "&" in parameter_type:
+                declarations.append({
+                    "kind": "reference_parameter",
+                    "name": node["name"],
+                    "type": parameter_type,
+                    **location,
+                    **source_range,
+                })
+
+        elif kind == "VarDecl" and node.get("name"):
+            variable_type = node.get("type", {}).get("qualType", "")
+
+            declarations.append({
+                "kind": "variable",
+                "name": node["name"],
+                "type": variable_type,
+                "initialized": node.get("init") is not None,
+                **location,
+                **source_range,
+            })
+
+            if "*" in variable_type:
+                declarations.append({
+                    "kind": "pointer_declaration",
+                    "name": node["name"],
+                    "type": variable_type,
+                    **location,
+                    **source_range,
+                })
+
+            if "&" in variable_type:
+                declarations.append({
+                    "kind": "reference_declaration",
+                    "name": node["name"],
+                    "type": variable_type,
+                    **location,
+                    **source_range,
+                })
+
+            base_type = variable_type.split()[0] if variable_type else ""
+
+            if base_type in record_names:
+                declarations.append({
+                    "kind": "object_declaration",
+                    "name": node["name"],
+                    "type": variable_type,
+                    **location,
+                    **source_range,
+                })
+
+        elif kind == "FieldDecl" and node.get("name"):
+            declarations.append({
+                "kind": "class_field",
+                "name": node["name"],
                 "type": node.get("type", {}).get("qualType"),
                 **location,
                 **source_range,
             })
 
-        elif kind == "VarDecl" and node.get("name"):
+        elif kind in ("CXXMethodDecl", "CXXConstructorDecl",
+                      "CXXDestructorDecl", "CXXConversionDecl"):
+            if (
+                node.get("name")
+                and not node.get("isImplicit", False)
+                and is_user_source(node)
+            ):
+                declarations.append({
+                    "kind": "class_method",
+                    "name": node["name"],
+                    "type": node.get("type", {}).get("qualType"),
+                    **location,
+                    **source_range,
+                })
+
+        elif kind == "MemberExpr":
             declarations.append({
-                "kind": "variable",
+                "kind": "member_access",
                 "name": node.get("name"),
-                "type": node.get("type", {}).get("qualType"),
-                "initialized": node.get("init") is not None,
+                "is_arrow": node.get("isArrow", False),
                 **location,
                 **source_range,
             })
@@ -171,19 +283,57 @@ def parse_cpp_ast(cpp_file):
             })
 
         elif kind == "UnaryOperator":
+            operator = node.get("opcode")
+            children = node.get("inner", [])
+            operand_name = find_decl_name(children[0]) if children else None
+
             declarations.append({
                 "kind": "unary_operator",
-                "operator": node.get("opcode"),
+                "operator": operator,
+                **location,
+                **source_range,
+            })
+
+            if operator == "&":
+                declarations.append({
+                    "kind": "address_of",
+                    "name": operand_name,
+                    **location,
+                    **source_range,
+                })
+            elif operator == "*":
+                declarations.append({
+                    "kind": "dereference",
+                    "name": operand_name,
+                    **location,
+                    **source_range,
+                })
+
+        elif kind == "ArraySubscriptExpr":
+            children = node.get("inner", [])
+            index_expression = None
+
+            if len(children) > 1:
+                index_range = get_source_range(children[1])
+                start = index_range["start_offset"]
+                end = index_range["end_exclusive"]
+
+                if start is not None and end is not None:
+                    index_expression = source_bytes[start:end].decode(
+                        "utf-8", errors="replace"
+                    )
+
+            declarations.append({
+                "kind": "array_access",
+                "name": find_decl_name(children[0]) if children else None,
+                "index": index_expression,
                 **location,
                 **source_range,
             })
 
         elif kind == "CallExpr":
-            callee_name = None
             children = node.get("inner", [])
-
-            if children:
-                callee_name = find_callee_name(children[0])
+            callee_name = find_callee_name(children[0]) if children else None
 
             declarations.append({
                 "kind": "function_call",
@@ -193,13 +343,8 @@ def parse_cpp_ast(cpp_file):
             })
 
         elif kind in (
-            "IfStmt",
-            "ForStmt",
-            "WhileStmt",
-            "DoStmt",
-            "SwitchStmt",
-            "CaseStmt",
-            "DefaultStmt",
+            "IfStmt", "ForStmt", "WhileStmt", "DoStmt",
+            "SwitchStmt", "CaseStmt", "DefaultStmt",
         ):
             declarations.append({
                 "kind": kind,
@@ -211,18 +356,38 @@ def parse_cpp_ast(cpp_file):
         for child in node.get("inner", []):
             walk(child)
 
+    records = find_user_records(ast)
+    record_names = {record["name"] for record in records}
+
+    for record in records:
+        tag = record.get("tagUsed")
+
+        record_kind = {
+            "struct": "struct_definition",
+            "class": "class_definition",
+            "union": "union_definition",
+        }.get(tag, "record_definition")
+
+        declarations.append({
+            "kind": record_kind,
+            "name": record["name"],
+            **get_location(record),
+            **get_source_range(record),
+        })
+
+        for child in record.get("inner", []):
+            if isinstance(child, dict):
+                walk(child)
+
     functions = find_user_functions(ast)
 
     for function in functions:
-        function_location = get_location(function)
-        function_range = get_source_range(function)
-
         declarations.append({
             "kind": "function",
             "name": function.get("name"),
             "return_type": function.get("type", {}).get("qualType"),
-            **function_location,
-            **function_range,
+            **get_location(function),
+            **get_source_range(function),
         })
 
     for function in functions:
