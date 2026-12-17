@@ -337,7 +337,55 @@ def parse_cpp_ast(cpp_file):
         location = get_location(node)
         source_range = get_source_range(node)
 
-        if kind == "ParmVarDecl" and node.get("name"):
+        if kind == "NamespaceDecl" and is_user_source(node):
+            declarations.append({
+                "kind": "namespace_definition",
+                "name": node.get("name"),
+                "anonymous": node.get("name") is None,
+                **location,
+                **source_range,
+            })
+
+        elif kind == "EnumDecl" and is_user_source(node):
+            declarations.append({
+                "kind": "enum_definition",
+                "name": node.get("name"),
+                "enum_type": (
+                    "enum class"
+                    if node.get("scopedEnumTag") else "enum"
+                ),
+                "underlying_type": (
+                    node.get("fixedUnderlyingType", {}).get("qualType")
+                ),
+                **location,
+                **source_range,
+            })
+
+        elif kind == "EnumConstantDecl" and is_user_source(node):
+            def find_enum_value(current):
+                if not isinstance(current, dict):
+                    return None
+
+                if current.get("value") is not None:
+                    return current["value"]
+
+                for child in current.get("inner", []):
+                    value = find_enum_value(child)
+                    if value is not None:
+                        return value
+
+                return None
+
+            declarations.append({
+                "kind": "enum_constant",
+                "name": node.get("name"),
+                "type": node.get("type", {}).get("qualType"),
+                "value": find_enum_value(node),
+                **location,
+                **source_range,
+            })
+
+        elif kind == "ParmVarDecl" and node.get("name"):
             parameter_type = node.get("type", {}).get("qualType", "")
 
             declarations.append({
@@ -592,6 +640,8 @@ def parse_cpp_ast(cpp_file):
 
     records = find_user_records(ast)
     record_names = {record["name"] for record in records}
+
+    walk(ast)
 
     for record in records:
         tag = record.get("tagUsed")
