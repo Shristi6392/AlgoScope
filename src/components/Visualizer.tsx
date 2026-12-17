@@ -1,132 +1,201 @@
-
 import Editor, { loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'
-import { useState, useRef, useEffect } from 'react'
-import { Play, SkipBack, SkipForward, RotateCcw } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import {
+  Play,
+  SkipBack,
+  SkipForward,
+  RotateCcw,
+} from 'lucide-react'
+
 loader.config({ monaco })
 
 const initialCode = `#include <iostream>
-#include <vector>
 using namespace std;
 
 int main() {
-    vector<int> nums = {-2, 3, -4};
+    int arr[4] = {10, 20, 30, 40};
 
-    int maxProd = nums[0];
-    int minProd = nums[0];
+    arr[1] = 99;
+    arr[2] += 5;
 
-    for (int i = 1; i < nums.size(); i++) {
-        int curr = nums[i];
-
-        cout << "Current: " << curr << endl;
+    for (int i = 0; i < 4; i++) {
+        cout << arr[i] << " ";
     }
 
     return 0;
 }`
 
-function Visualizer() {
-  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
-  const [code, setCode] = useState(initialCode)
-  const [currentStep, setCurrentStep] = useState(0)
-
-const [sending, setSending] = useState(false)
-const [apiMessage, setApiMessage] = useState('')
-const [executionOutput, setExecutionOutput] = useState('')
-const [executionError, setExecutionError] = useState('')
-const [executionStatus, setExecutionStatus] = useState('')
-
-const sendCodeToBackend = async () => {
-  setSending(true)
-  setApiMessage('')
-
-  try {
-    const response = await fetch('http://127.0.0.1:8000/code/run', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        code: code,
-        input: '',
-        language: 'cpp',
-      }),
-    })
-
-    const data = await response.json()
-
-    if (!response.ok) {
-      throw new Error(data.detail || 'Failed to submit code')
-    }
-
-setExecutionStatus(data.status ?? '')
-setExecutionOutput(data.output ?? '')
-setExecutionError(data.error ?? '')
-setApiMessage('')
-  } catch (error) {
-    setApiMessage(
-      error instanceof Error ? error.message : 'Backend connection failed'
-    )
-  } finally {
-    setSending(false)
-  }
+type VariableState = {
+  value: unknown
+  initialized: boolean
+  type: string
 }
 
+type ExecutionStep = {
+  step_index: number
+  line: number
+  event: string
+  function: string
+  description: string
+  branch: string | null
+  result: boolean | null
+  loop_type: string | null
+  loop_id: number | null
+  iteration: number | null
+  changed_index: number | null
+  variables: Record<string, VariableState>
+}
 
-const executionSteps = [
-  {
-    line: 8,
-    i: 0,
-    current: -2,
-    maxProd: -2,
-    minProd: -2,
-    calculation: 'Initialize',
-    explanation:
-      'Start with the first element. Both maxProd and minProd are initialized to -2.',
-  },
-  {
-    line: 11,
-    i: 1,
-    current: 3,
-    maxProd: 3,
-    minProd: -6,
-    calculation: '3 × (-2) = -6',
-    explanation:
-      'Compare 3, 3 × previous max (-2), and 3 × previous min (-2). The maximum is 3 and minimum is -6.',
-  },
-  {
-    line: 11,
-    i: 2,
-    current: -4,
-    maxProd: 24,
-    minProd: -12,
-    calculation: '(-4) × (-6) = 24',
-    explanation:
-      'A negative number can turn the previous minimum into the new maximum. Here, (-4) × (-6) = 24.',
-  },
-]
-useEffect(() => {
-  if (!editorRef.current) return
+type ExecutionTrace = {
+  status: string
+  error: string | null
+  total_steps: number
+  steps: ExecutionStep[]
+}
 
-  const currentLine = executionSteps[currentStep].line
+type RunResponse = {
+  status: string
+  output: string
+  error: string
+  execution_trace: ExecutionTrace
+  detail?: string
+}
 
-  const decorations = editorRef.current.deltaDecorations(
-    [],
-    [
-      {
-        range: new monaco.Range(currentLine, 1, currentLine, 1),
-        options: {
-          isWholeLine: true,
-          className: 'executing-line',
-          glyphMarginClassName: 'executing-glyph',
-        },
-      },
-    ]
+function formatValue(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.join(', ')}]`
+  }
+
+  if (value === null) return 'null'
+
+  if (typeof value === 'object') {
+    return JSON.stringify(value)
+  }
+
+  return String(value)
+}
+
+function formatEvent(event: string): string {
+  return event
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
+
+function Visualizer() {
+  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
+  const decorationsRef = useRef<string[]>([])
+
+  const [code, setCode] = useState(initialCode)
+  const [currentStep, setCurrentStep] = useState(0)
+  const [sending, setSending] = useState(false)
+  const [apiMessage, setApiMessage] = useState('')
+  const [executionOutput, setExecutionOutput] = useState('')
+  const [executionError, setExecutionError] = useState('')
+  const [executionStatus, setExecutionStatus] = useState('')
+  const [executionTrace, setExecutionTrace] =
+    useState<ExecutionTrace | null>(null)
+
+  const steps = executionTrace?.steps ?? []
+  const activeStep = steps[currentStep] ?? null
+
+  const variables = activeStep?.variables ?? {}
+
+  const variableEntries = Object.entries(variables)
+
+  const arrayEntries = variableEntries.filter(([, variable]) =>
+    Array.isArray(variable.value)
   )
 
-  return () => {
-    editorRef.current?.deltaDecorations(decorations, [])
+  const scalarEntries = variableEntries.filter(([, variable]) =>
+    !Array.isArray(variable.value)
+  )
+
+  const sendCodeToBackend = async () => {
+    setSending(true)
+    setApiMessage('')
+    setExecutionTrace(null)
+    setCurrentStep(0)
+    setExecutionOutput('')
+    setExecutionError('')
+    setExecutionStatus('')
+
+    try {
+      const response = await fetch('http://127.0.0.1:8000/code/run', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          code,
+          input: '',
+          language: 'cpp',
+        }),
+      })
+
+      const data = (await response.json()) as RunResponse
+
+      if (!response.ok) {
+        throw new Error(
+          data.detail || data.error || 'Failed to execute C++ code'
+        )
+      }
+
+      setExecutionStatus(data.status ?? '')
+      setExecutionOutput(data.output ?? '')
+      setExecutionError(data.error ?? '')
+
+      if (data.execution_trace) {
+        setExecutionTrace(data.execution_trace)
+      } else {
+        setApiMessage('Execution completed, but no trace was returned.')
+      }
+    } catch (error) {
+      setApiMessage(
+        error instanceof Error
+          ? error.message
+          : 'Backend connection failed'
+      )
+    } finally {
+      setSending(false)
+    }
   }
-}, [currentStep])
+
+  useEffect(() => {
+    if (!editorRef.current) return
+
+    const line = activeStep?.line ?? 0
+
+    const validLine =
+      line > 0 &&
+      line <= (editorRef.current.getModel()?.getLineCount() ?? 0)
+
+    const decorations = validLine
+      ? [
+          {
+            range: new monaco.Range(line, 1, line, 1),
+            options: {
+              isWholeLine: true,
+              className: 'executing-line',
+              glyphMarginClassName: 'executing-glyph',
+            },
+          },
+        ]
+      : []
+
+    decorationsRef.current = editorRef.current.deltaDecorations(
+      decorationsRef.current,
+      decorations
+    )
+
+    if (validLine) {
+      editorRef.current.revealLineInCenterIfOutsideViewport(line)
+    }
+  }, [currentStep, executionTrace])
+
+  const resetExecution = () => {
+    setCurrentStep(0)
+  }
 
   return (
     <div className="visualizer">
@@ -144,10 +213,10 @@ useEffect(() => {
       </div>
 
       <div className="monaco-container">
-        <Editor 
+        <Editor
           onMount={(editor) => {
-  editorRef.current = editor
-}}
+            editorRef.current = editor
+          }}
           height="380px"
           language="cpp"
           theme="vs-dark"
@@ -160,194 +229,216 @@ useEffect(() => {
             automaticLayout: true,
             scrollBeyondLastLine: false,
             padding: { top: 16 },
+            glyphMargin: true,
           }}
         />
       </div>
 
-<div className="backend-controls">
-  <button
-    className="primary-button"
-    onClick={sendCodeToBackend}
-    disabled={sending}
-  >
-    {sending ? 'Sending...' : 'Send to C++ Engine'}
-  </button>
+      <div className="backend-controls">
+        <button
+          className="primary-button"
+          onClick={sendCodeToBackend}
+          disabled={sending}
+        >
+          <Play size={15} />
+          {sending ? 'Executing...' : 'Run C++ Code'}
+        </button>
 
-  {apiMessage && (
-    <p className="backend-message">{apiMessage}</p>
-  )}
-</div>
-{executionStatus && (
-  <div className="execution-result">
-    <p>Status: {executionStatus}</p>
+        {apiMessage && (
+          <p className="backend-message">{apiMessage}</p>
+        )}
+      </div>
 
-    <pre>{executionOutput || 'No output'}</pre>
+      {executionStatus && (
+        <div className="execution-result">
+          <p>Status: {executionStatus}</p>
 
-    {executionError && (
-      <pre className="execution-error">{executionError}</pre>
-    )}
-  </div>
-)}
+          <pre>{executionOutput || 'No output'}</pre>
 
-<div className="flow-visualizer">
-  <div className="array-heading">
-    <h3>Execution Flow</h3>
-    <span>ITERATION TRACKER</span>
-  </div>
-
-  <div className="flow-steps">
-    {executionSteps.map((step, index) => (
-      <div
-        key={index}
-        className={`flow-step ${
-          currentStep === index ? 'flow-active' : ''
-        } ${currentStep > index ? 'flow-completed' : ''}`}
-      >
-        <div className="flow-number">
-          {currentStep > index ? '✓' : index + 1}
+          {executionError && (
+            <pre className="execution-error">{executionError}</pre>
+          )}
         </div>
+      )}
 
-        <div>
-          <strong>Iteration {index + 1}</strong>
-          <p>i = {step.i}, current = {step.current}</p>
-        </div>
-      </div>
-    ))}
-  </div>
-</div>
-<div className="array-visualizer">
-  <div className="array-heading">
-    <h3>Array Visualization</h3>
-    <span>nums[]</span>
-  </div>
+      {executionTrace && (
+        <>
+          <div className="flow-visualizer">
+            <div className="array-heading">
+              <h3>Execution Flow</h3>
+              <span>
+                {steps.length} EVENTS
+              </span>
+            </div>
 
-  <div className="array-cells">
-    {[-2, 3, -4].map((num, index) => (
-      <div
-        key={index}
-        className={`array-cell ${
-          executionSteps[currentStep].i === index ? 'selected' : ''
-        }`}
-      >
-        <span className="array-index">{index}</span>
-        <strong>{num}</strong>
-      </div>
-    ))}
-  </div>
+            {steps.length > 0 ? (
+              <div className="flow-steps">
+                {steps.map((step, index) => (
+                  <div
+                    key={`${step.step_index}-${index}`}
+                    className={`flow-step ${
+                      currentStep === index ? 'flow-active' : ''
+                    } ${
+                      currentStep > index ? 'flow-completed' : ''
+                    }`}
+                    onClick={() => setCurrentStep(index)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        setCurrentStep(index)
+                      }
+                    }}
+                  >
+                    <div className="flow-number">
+                      {currentStep > index ? '✓' : index + 1}
+                    </div>
 
-  <p className="array-status">
-    Currently accessing index: {executionSteps[currentStep].i}
-  </p>
-</div>
+                    <div>
+                      <strong>{formatEvent(step.event)}</strong>
+                      <p>Line {step.line}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="array-status">
+                No runtime events were captured for this program.
+              </p>
+            )}
+          </div>
 
-      <div className="execution-panel">
-        <h3>Execution Controls</h3>
+          {arrayEntries.map(([name, variable]) => (
+            <div className="array-visualizer" key={name}>
+              <div className="array-heading">
+                <h3>Array Visualization</h3>
+                <span>{name}[]</span>
+              </div>
 
-        
-<div className="execution-buttons">
-  <button onClick={() => setCurrentStep(0)}>
-    <RotateCcw size={15} /> Reset
-  </button>
+              <div className="array-cells">
+                {(variable.value as unknown[]).map((value, index) => (
+                  <div
+                    key={index}
+                    className={`array-cell ${
+                      activeStep?.changed_index === index
+                        ? 'selected'
+                        : ''
+                    }`}
+                  >
+                    <span className="array-index">{index}</span>
+                    <strong>{formatValue(value)}</strong>
+                  </div>
+                ))}
+              </div>
 
-  <button
-    onClick={() => setCurrentStep(Math.max(0, currentStep - 1))}
-    disabled={currentStep === 0}
-  >
-    <SkipBack size={15} /> Previous
-  </button>
+              <p className="array-status">
+                {activeStep?.changed_index !== null &&
+                activeStep?.changed_index !== undefined
+                  ? `Changed index: ${activeStep.changed_index}`
+                  : 'Array initialized'}
+              </p>
+            </div>
+          ))}
 
-  <button
-    className="primary-button"
-    onClick={() =>
-      setCurrentStep(Math.min(executionSteps.length - 1, currentStep + 1))
-    }
-    disabled={currentStep === executionSteps.length - 1}
-  >
-    <Play size={15} /> Next Step
-  </button>
+          <div className="execution-panel">
+            <h3>Execution Controls</h3>
 
-  <button
-    onClick={() =>
-      setCurrentStep(Math.min(executionSteps.length - 1, currentStep + 1))
-    }
-    disabled={currentStep === executionSteps.length - 1}
-  >
-    <SkipForward size={15} /> Forward
-  </button>
-</div>
-<div className="step-display">
-  <h3>Live Variables</h3>
+            <div className="execution-buttons">
+              <button
+                onClick={resetExecution}
+                disabled={steps.length === 0 || currentStep === 0}
+              >
+                <RotateCcw size={15} /> Reset
+              </button>
 
-  <div className="variable-grid">
-    <div className="variable-card">
-      <span>Current Index (i)</span>
-      <strong>{executionSteps[currentStep].i}</strong>
-    </div>
+              <button
+                onClick={() =>
+                  setCurrentStep((step) => Math.max(0, step - 1))
+                }
+                disabled={currentStep === 0 || steps.length === 0}
+              >
+                <SkipBack size={15} /> Previous
+              </button>
 
-    <div className="variable-card">
-      <span>Current Number</span>
-      <strong>{executionSteps[currentStep].current}</strong>
-    </div>
+              <button
+                className="primary-button"
+                onClick={() =>
+                  setCurrentStep((step) =>
+                    Math.min(steps.length - 1, step + 1)
+                  )
+                }
+                disabled={
+                  steps.length === 0 ||
+                  currentStep >= steps.length - 1
+                }
+              >
+                <Play size={15} /> Next Step
+              </button>
 
-    <div className="variable-card">
-      <span>maxProd</span>
-      <strong>{executionSteps[currentStep].maxProd}</strong>
-    </div>
+              <button
+                onClick={() =>
+                  setCurrentStep((step) =>
+                    Math.min(steps.length - 1, step + 1)
+                  )
+                }
+                disabled={
+                  steps.length === 0 ||
+                  currentStep >= steps.length - 1
+                }
+              >
+                <SkipForward size={15} /> Forward
+              </button>
+            </div>
 
-    <div className="variable-card">
-      <span>minProd</span>
-      <strong>{executionSteps[currentStep].minProd}</strong>
-    </div>
-  </div>
+            <div className="step-display">
+              <h3>Live Variables</h3>
 
-  <div className="execution-explanation">
-    <span className="calculation-label">CALCULATION</span>
-    <h4>{executionSteps[currentStep].calculation}</h4>
-    <p>{executionSteps[currentStep].explanation}</p>
-  </div>
+              {scalarEntries.length > 0 ? (
+                <div className="variable-grid">
+                  {scalarEntries.map(([name, variable]) => (
+                    <div className="variable-card" key={name}>
+                      <span>{name} · {variable.type}</span>
+                      <strong>{formatValue(variable.value)}</strong>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="array-status">
+                  No scalar variables in this snapshot.
+                </p>
+              )}
 
-  <p className="step-counter">
-    Step {currentStep + 1} of {executionSteps.length}
-  </p>
-</div>
+              <div className="execution-explanation">
+                <span className="calculation-label">CURRENT EVENT</span>
+                <h4>
+                  {activeStep
+                    ? formatEvent(activeStep.event)
+                    : 'Execution finished'}
+                </h4>
+                <p>
+                  {activeStep?.description ||
+                    'No execution event selected.'}
+                </p>
+                {activeStep?.branch && (
+                  <p>Branch: {activeStep.branch}</p>
+                )}
+                {activeStep?.loop_type && (
+                  <p>
+                    Loop: {activeStep.loop_type}
+                    {activeStep.iteration !== null
+                      ? ` · Iteration ${activeStep.iteration}`
+                      : ''}
+                  </p>
+                )}
+              </div>
 
-
-     
-<div className="step-display">
-  <h3>Live Variables</h3>
-
-  <div className="variable-grid">
-    <div className="variable-card">
-      <span>Current Index (i)</span>
-      <strong>{executionSteps[currentStep].i}</strong>
-    </div>
-
-    <div className="variable-card">
-      <span>Current Number</span>
-      <strong>{executionSteps[currentStep].current}</strong>
-    </div>
-
-    <div className="variable-card">
-      <span>maxProd</span>
-      <strong>{executionSteps[currentStep].maxProd}</strong>
-    </div>
-
-    <div className="variable-card">
-      <span>minProd</span>
-      <strong>{executionSteps[currentStep].minProd}</strong>
-    </div>
-  </div>
-
-  <p className="execution-explanation">
-    {executionSteps[currentStep].explanation}
-  </p>
-
-  <p className="step-counter">
-    Step {currentStep + 1} of {executionSteps.length}
-  </p>
-</div>
-
-      </div>
+              <p className="step-counter">
+                Step {steps.length > 0 ? currentStep + 1 : 0} of {steps.length}
+              </p>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   )
 }
