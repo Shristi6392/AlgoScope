@@ -106,12 +106,16 @@ function Visualizer() {
 
   const variableEntries = Object.entries(variables)
 
+  const linkedListEntries = variableEntries.filter(([, variable]) =>
+    variable.type === 'linked_list<int>'
+  )
+
   const arrayEntries = variableEntries.filter(([, variable]) =>
     Array.isArray(variable.value)
   )
 
   const scalarEntries = variableEntries.filter(([, variable]) =>
-    !Array.isArray(variable.value)
+    !Array.isArray(variable.value) && variable.type !== 'linked_list<int>'
   )
 
   const sendCodeToBackend = async () => {
@@ -427,6 +431,67 @@ function Visualizer() {
                             activeStep?.changed_index !== undefined
                           ? `Changed index: ${activeStep.changed_index}`
                           : 'Array initialized'}
+                </p>
+              </div>
+            )
+          })}
+
+          {linkedListEntries.map(([name, variable]) => {
+            const list = variable.value as {
+              head: number | null
+              nodes: { id: number; value: number; next: number | null }[]
+              has_cycle: boolean
+            }
+            const nodes = Array.isArray(list?.nodes) ? list.nodes : []
+
+            return (
+              <div className="array-visualizer linked-list-visualizer" key={name}>
+                <div className="array-heading">
+                  <h3>Linked List Visualization</h3>
+                  <span>{name} · SINGLY LINKED</span>
+                </div>
+
+                <div className="linked-list-head-row">
+                  <span className="linked-list-head-label">HEAD</span>
+                  <span className="linked-list-pointer">
+                    {list?.head == null ? 'NULL' : `NODE #${list.head}`}
+                  </span>
+                  {list?.has_cycle && (
+                    <span className="linked-list-cycle">CYCLE DETECTED</span>
+                  )}
+                </div>
+
+                {nodes.length > 0 ? (
+                  <div className="linked-list-track">
+                    {nodes.map((node, index) => (
+                      <div className="linked-list-sequence-item" key={node.id}>
+                        <div
+                          className="linked-list-node"
+                          style={{ animationDelay: `${index * 70}ms` }}
+                        >
+                          <span className="linked-list-node-id">NODE #{node.id}</span>
+                          <strong>{node.value}</strong>
+                          <span className="linked-list-next">
+                            next: {node.next === null ? 'NULL' : `#${node.next}`}
+                          </span>
+                        </div>
+                        <div className="linked-list-arrow" aria-hidden="true">
+                          <span>→</span>
+                          <small>{node.next === null ? 'NULL' : `#${node.next}`}</small>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="linked-list-empty">
+                    Linked list is empty · HEAD → NULL
+                  </div>
+                )}
+
+                <p className="array-status">
+                  {activeStep?.event === 'linked_list_update'
+                    ? activeStep.description
+                    : `Current linked-list state · ${nodes.length} node${nodes.length === 1 ? '' : 's'}`}
                 </p>
               </div>
             )

@@ -169,6 +169,87 @@ namespace algoscope_runtime {
         }
     }
 
+
+    template <typename NodeType>
+    inline void emit_linked_list(
+        const char* name,
+        NodeType* head,
+        int line,
+        const char* operation
+    ) {
+        std::vector<NodeType*> nodes;
+        NodeType* current = head;
+        bool has_cycle = false;
+
+        while (current != nullptr) {
+            bool seen = false;
+
+            for (NodeType* existing : nodes) {
+                if (existing == current) {
+                    seen = true;
+                    break;
+                }
+            }
+
+            if (seen) {
+                has_cycle = true;
+                break;
+            }
+
+            nodes.push_back(current);
+            current = current->next;
+        }
+
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+
+        if (trace) {
+            trace << "{\"event\":\"linked_list_update\","
+                  << "\"name\":\"" << name << "\","
+                  << "\"head\":";
+
+            if (nodes.empty()) {
+                trace << "null";
+            } else {
+                trace << "0";
+            }
+
+            trace << ",\"nodes\":[";
+
+            for (std::size_t i = 0; i < nodes.size(); ++i) {
+                if (i > 0) {
+                    trace << ",";
+                }
+
+                trace << "{\"id\":" << i
+                      << ",\"value\":" << nodes[i]->data
+                      << ",\"next\":";
+
+                NodeType* next_node = nodes[i]->next;
+                bool found = false;
+
+                for (std::size_t j = 0; j < nodes.size(); ++j) {
+                    if (nodes[j] == next_node) {
+                        trace << j;
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found) {
+                    trace << "null";
+                }
+
+                trace << "}";
+            }
+
+            trace << "],\"has_cycle\":"
+                  << (has_cycle ? "true" : "false")
+                  << ",\"line\":" << line
+                  << ",\"operation\":\"" << operation << "\"}"
+                  << '\n';
+        }
+    }
+
     inline bool record_condition(bool result, int line, bool has_else) {
         std::ofstream trace(__TRACE_PATH__, std::ios::app);
 
@@ -302,6 +383,39 @@ def instrument_cpp_source(
         and is_supported_int_queue(record.get("type", ""))
     }
 
+
+    linked_node_types = set()
+
+    for match in re.finditer(
+        r"\bstruct\s+([A-Za-z_]\w*)\s*\{([^{}]*)\}",
+        source,
+        re.DOTALL,
+    ):
+        node_type, body = match.groups()
+
+        has_data = re.search(r"\bint\s+data\s*;", body)
+        has_next = re.search(
+            rf"\b{re.escape(node_type)}\s*\*\s*next\s*;",
+            body,
+        )
+
+        if has_data and has_next:
+            linked_node_types.add(node_type)
+
+    supported_linked_lists = {
+        record["name"]: record
+        for record in records
+        if record.get("kind") == "variable"
+        and record.get("name")
+        and any(
+            re.fullmatch(
+                rf"(?:struct\s+)?{re.escape(node_type)}\s*\*",
+                " ".join(record.get("type", "").split()),
+            )
+            for node_type in linked_node_types
+        )
+    }
+
     edits = {}
 
     def add_hook(position, hook):
@@ -337,6 +451,13 @@ def instrument_cpp_source(
     def add_queue_hook(position, name, line, operation):
         hook = (
             f'\nalgoscope_runtime::emit_int_queue('
+            f'"{name}", {name}, {line}, "{operation}");\n'
+        )
+        add_hook(position, hook)
+
+    def add_linked_list_hook(position, name, line, operation):
+        hook = (
+            f'\nalgoscope_runtime::emit_linked_list('
             f'"{name}", {name}, {line}, "{operation}");\n'
         )
         add_hook(position, hook)
@@ -444,6 +565,32 @@ def instrument_cpp_source(
                 and variable_end <= end
             ):
                 add_queue_hook(
+                    end, name, statement.get("line", 0), "initialize"
+                )
+
+    # Capture initialized custom linked-list head pointers.
+    for statement in declaration_statements:
+        start = statement.get("start_offset")
+        end = statement.get("end_exclusive")
+
+        if start is None or end is None:
+            continue
+
+        if not is_simple_statement(source_bytes, start):
+            continue
+
+        for name, variable in supported_linked_lists.items():
+            variable_start = variable.get("start_offset")
+            variable_end = variable.get("end_exclusive")
+
+            if (
+                variable.get("initialized")
+                and variable_start is not None
+                and variable_end is not None
+                and start <= variable_start
+                and variable_end <= end
+            ):
+                add_linked_list_hook(
                     end, name, statement.get("line", 0), "initialize"
                 )
 
@@ -602,6 +749,15 @@ def instrument_cpp_source(
                 name,
                 record.get("line", 0),
                 index_expression,
+            )
+            continue
+
+        if name in supported_linked_lists:
+            add_linked_list_hook(
+                statement_end,
+                name,
+                record.get("line", 0),
+                "update",
             )
             continue
 

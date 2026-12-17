@@ -323,6 +323,98 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                 )
             )
 
+        elif event_type == "linked_list_update":
+            name = event_data.get("name")
+            head = event_data.get("head")
+            nodes = event_data.get("nodes")
+            has_cycle = event_data.get("has_cycle")
+            operation = event_data.get("operation")
+
+            valid_nodes = (
+                isinstance(nodes, list)
+                and all(
+                    isinstance(node, dict)
+                    and isinstance(node.get("id"), int)
+                    and not isinstance(node.get("id"), bool)
+                    and isinstance(node.get("value"), int)
+                    and not isinstance(node.get("value"), bool)
+                    and (
+                        node.get("next") is None
+                        or (
+                            isinstance(node.get("next"), int)
+                            and not isinstance(node.get("next"), bool)
+                        )
+                    )
+                    for node in nodes
+                )
+            )
+
+            node_ids = (
+                [node["id"] for node in nodes]
+                if valid_nodes
+                else []
+            )
+
+            valid_links = (
+                valid_nodes
+                and len(node_ids) == len(set(node_ids))
+                and all(
+                    node["next"] is None or node["next"] in node_ids
+                    for node in nodes
+                )
+                and (
+                    head is None
+                    or (
+                        isinstance(head, int)
+                        and not isinstance(head, bool)
+                        and head in node_ids
+                    )
+                )
+            )
+
+            if (
+                not isinstance(name, str)
+                or not name.isidentifier()
+                or not valid_links
+                or not isinstance(has_cycle, bool)
+                or operation not in ("initialize", "update")
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid linked-list update event.",
+                )
+
+            current_variables[name] = VariableState(
+                value={
+                    "head": head,
+                    "nodes": copy.deepcopy(nodes),
+                    "has_cycle": has_cycle,
+                },
+                initialized=True,
+                type="linked_list<int>",
+            )
+
+            description = (
+                f"{name} initialized with {len(nodes)} node(s)"
+                if operation == "initialize"
+                else f"{name} updated: {len(nodes)} node(s)"
+            )
+
+            if has_cycle:
+                description += " (cycle detected)"
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="linked_list_update",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=description,
+                )
+            )
+
         elif event_type == "branch":
             branch = event_data.get("branch")
             result = event_data.get("result")
