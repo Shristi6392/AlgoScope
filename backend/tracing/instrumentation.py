@@ -15,6 +15,7 @@ def build_runtime_header(trace_path):
 #include <map>
 #include <stack>
 #include <queue>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -230,6 +231,57 @@ namespace algoscope_runtime {
     }
 
 
+    inline void emit_int_map(
+        const char* name,
+        const std::map<int, int>& values,
+        int line,
+        const char* operation
+    ) {
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+        if (!trace) return;
+
+        trace << "{\"event\":\"map_update\",\"name\":";
+        write_json_string(trace, name);
+        trace << ",\"entries\":[";
+
+        bool first = true;
+        for (const auto& entry : values) {
+            if (!first) trace << ",";
+            trace << "{\"key\":" << entry.first
+                  << ",\"value\":" << entry.second << "}";
+            first = false;
+        }
+
+        trace << "],\"line\":" << line << ",\"operation\":";
+        write_json_string(trace, operation);
+        trace << "}\n";
+    }
+
+    inline void emit_int_set(
+        const char* name,
+        const std::set<int>& values,
+        int line,
+        const char* operation
+    ) {
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+        if (!trace) return;
+
+        trace << "{\"event\":\"set_update\",\"name\":";
+        write_json_string(trace, name);
+        trace << ",\"values\":[";
+
+        bool first = true;
+        for (int value : values) {
+            if (!first) trace << ",";
+            trace << value;
+            first = false;
+        }
+
+        trace << "],\"line\":" << line << ",\"operation\":";
+        write_json_string(trace, operation);
+        trace << "}\n";
+    }
+
     template <typename NodeType>
     inline void emit_linked_list(
         const char* name,
@@ -365,6 +417,22 @@ def is_supported_int_queue(type_name):
     ) is not None
 
 
+def is_supported_int_map(type_name):
+    normalized = " ".join(type_name.split())
+    return re.fullmatch(
+        r"(?:class\s+)?(?:std::)?map\s*<\s*int\s*,\s*int\s*>",
+        normalized,
+    ) is not None
+
+
+def is_supported_int_set(type_name):
+    normalized = " ".join(type_name.split())
+    return re.fullmatch(
+        r"(?:class\s+)?(?:std::)?set\s*<\s*int\s*>",
+        normalized,
+    ) is not None
+
+
 
 def is_supported_string(type_name):
     normalized = " ".join(type_name.split())
@@ -454,6 +522,22 @@ def instrument_cpp_source(
         and is_supported_int_queue(record.get("type", ""))
     }
 
+
+    supported_maps = {
+        record["name"]: record
+        for record in records
+        if record.get("kind") == "variable"
+        and record.get("name")
+        and is_supported_int_map(record.get("type", ""))
+    }
+
+    supported_sets = {
+        record["name"]: record
+        for record in records
+        if record.get("kind") == "variable"
+        and record.get("name")
+        and is_supported_int_set(record.get("type", ""))
+    }
 
     supported_strings = {
         record["name"]: record
@@ -550,6 +634,20 @@ def instrument_cpp_source(
     def add_queue_hook(position, name, line, operation):
         hook = (
             f'\nalgoscope_runtime::emit_int_queue('
+            f'"{name}", {name}, {line}, "{operation}");\n'
+        )
+        add_hook(position, hook)
+
+    def add_map_hook(position, name, line, operation):
+        hook = (
+            f'\nalgoscope_runtime::emit_int_map('
+            f'"{name}", {name}, {line}, "{operation}");\n'
+        )
+        add_hook(position, hook)
+
+    def add_set_hook(position, name, line, operation):
+        hook = (
+            f'\nalgoscope_runtime::emit_int_set('
             f'"{name}", {name}, {line}, "{operation}");\n'
         )
         add_hook(position, hook)
@@ -690,6 +788,39 @@ def instrument_cpp_source(
                 add_queue_hook(
                     end, name, statement.get("line", 0), "initialize"
                 )
+
+    # Capture map and set initialization snapshots.
+    for statement in declaration_statements:
+        start = statement.get("start_offset")
+        end = statement.get("end_exclusive")
+
+        if start is None or end is None:
+            continue
+
+        if not is_simple_statement(source_bytes, start):
+            continue
+
+        for name, variable in supported_maps.items():
+            variable_start = variable.get("start_offset")
+            variable_end = variable.get("end_exclusive")
+            if (
+                variable_start is not None
+                and variable_end is not None
+                and start <= variable_start
+                and variable_end <= end
+            ):
+                add_map_hook(end, name, statement.get("line", 0), "initialize")
+
+        for name, variable in supported_sets.items():
+            variable_start = variable.get("start_offset")
+            variable_end = variable.get("end_exclusive")
+            if (
+                variable_start is not None
+                and variable_end is not None
+                and start <= variable_start
+                and variable_end <= end
+            ):
+                add_set_hook(end, name, statement.get("line", 0), "initialize")
 
     # Capture initialized custom linked-list head pointers.
     for statement in declaration_statements:
@@ -900,6 +1031,14 @@ def instrument_cpp_source(
                     "update",
                 )
 
+        if name in supported_maps:
+            add_map_hook(statement_end, name, record.get("line", 0), "update")
+            continue
+
+        if name in supported_sets:
+            add_set_hook(statement_end, name, record.get("line", 0), "update")
+            continue
+
         if name in supported_strings:
             add_string_hook(statement_end, name, record.get("line", 0))
             continue
@@ -1054,6 +1193,40 @@ def instrument_cpp_source(
             record.get("line", 0),
             operation,
         )
+
+    # Capture map and set changes after insert(), erase(), and clear().
+    for record in records:
+        if record.get("kind") != "container_operation":
+            continue
+
+        operation = record.get("name")
+        name = record.get("container_variable")
+
+        if operation not in {"insert", "erase", "clear"}:
+            continue
+
+        if not name or (
+            name not in supported_maps and name not in supported_sets
+        ):
+            continue
+
+        start = record.get("start_offset")
+        end = record.get("end_exclusive")
+
+        if start is None or end is None:
+            continue
+
+        if not is_simple_statement(source_bytes, start):
+            continue
+
+        statement_end = find_statement_end(source_bytes, end)
+        if statement_end is None:
+            continue
+
+        if name in supported_maps:
+            add_map_hook(statement_end, name, record.get("line", 0), operation)
+        else:
+            add_set_hook(statement_end, name, record.get("line", 0), operation)
 
     instrumented = source_bytes
 

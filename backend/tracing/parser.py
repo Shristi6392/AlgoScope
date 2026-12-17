@@ -323,6 +323,115 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                 )
             )
 
+        elif event_type == "map_update":
+            name = event_data.get("name")
+            entries = event_data.get("entries")
+            operation = event_data.get("operation")
+
+            valid_entries = (
+                isinstance(entries, list)
+                and all(
+                    isinstance(entry, dict)
+                    and isinstance(entry.get("key"), int)
+                    and not isinstance(entry.get("key"), bool)
+                    and isinstance(entry.get("value"), int)
+                    and not isinstance(entry.get("value"), bool)
+                    for entry in entries
+                )
+            )
+
+            keys = [entry["key"] for entry in entries] if valid_entries else []
+
+            if (
+                not isinstance(name, str)
+                or not name.isidentifier()
+                or not valid_entries
+                or len(keys) != len(set(keys))
+                or operation not in ("initialize", "update", "insert", "erase", "clear")
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid map update event.",
+                )
+
+            map_values = [
+                [entry["key"], entry["value"]]
+                for entry in entries
+            ]
+
+            current_variables[name] = VariableState(
+                value=copy.deepcopy(map_values),
+                initialized=True,
+                type="map<int,int>",
+            )
+
+            descriptions = {
+                "initialize": f"{name} initialized: {map_values}",
+                "update": f"{name} key/value updated: {map_values}",
+                "insert": f"{name}: inserted entry → {map_values}",
+                "erase": f"{name}: erased entry → {map_values}",
+                "clear": f"{name}: cleared",
+            }
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="map_update",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=descriptions[operation],
+                )
+            )
+
+        elif event_type == "set_update":
+            name = event_data.get("name")
+            values = event_data.get("values")
+            operation = event_data.get("operation")
+
+            if (
+                not isinstance(name, str)
+                or not name.isidentifier()
+                or not isinstance(values, list)
+                or not all(
+                    isinstance(value, int) and not isinstance(value, bool)
+                    for value in values
+                )
+                or len(values) != len(set(values))
+                or values != sorted(values)
+                or operation not in ("initialize", "insert", "erase", "clear")
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid set update event.",
+                )
+
+            current_variables[name] = VariableState(
+                value=copy.deepcopy(values),
+                initialized=True,
+                type="set<int>",
+            )
+
+            descriptions = {
+                "initialize": f"{name} initialized: {values}",
+                "insert": f"{name}: inserted value → {values}",
+                "erase": f"{name}: erased value → {values}",
+                "clear": f"{name}: cleared",
+            }
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="set_update",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=descriptions[operation],
+                )
+            )
+
         elif event_type == "linked_list_update":
             name = event_data.get("name")
             head = event_data.get("head")

@@ -347,6 +347,8 @@ function Visualizer() {
             const isStack = variable.type === 'stack<int>'
             const isQueue = variable.type === 'queue<int>'
             const isVector = variable.type === 'vector<int>'
+            const isMap = variable.type === 'map<int,int>'
+            const isSet = variable.type === 'set<int>'
             const values = variable.value as unknown[]
 
             return (
@@ -359,7 +361,11 @@ function Visualizer() {
                         ? 'Queue Visualization'
                         : isVector
                           ? 'Vector Visualization'
-                          : 'Array Visualization'}
+                          : isMap
+                            ? 'Map Visualization'
+                            : isSet
+                              ? 'Set Visualization'
+                              : 'Array Visualization'}
                   </h3>
                   <span>
                     {isStack
@@ -368,49 +374,83 @@ function Visualizer() {
                         ? `${name} (queue)`
                         : isVector
                           ? `${name} (vector)`
-                          : `${name}[]`}
+                          : isMap
+                            ? `${name} (map<int, int>)`
+                            : isSet
+                              ? `${name} (set<int>)`
+                              : `${name}[]`}
                   </span>
                 </div>
 
                 <div className={`array-cells ${
-                  isStack ? 'stack-cells' : isQueue ? 'queue-cells' : ''
+                  isStack ? 'stack-cells' :
+                  isQueue ? 'queue-cells' :
+                  isMap ? 'map-cells' :
+                  isSet ? 'set-cells' : ''
                 }`}>
                   {values.length === 0 && (isStack || isQueue) ? (
                     <div className="stack-empty">
                       {isQueue ? 'Queue is empty' : 'Stack is empty'}
                     </div>
                   ) : (
-                    values.map((value, index) => (
-                      <div
-                        key={index}
-                        className={`array-cell ${
-                          isStack ? 'stack-cell' : isQueue ? 'queue-cell' : ''
-                        } ${
-                          isStack && index === 0 && activeStep?.event === 'stack_update'
-                            ? 'selected'
-                            : isQueue && (
-                                (index === 0 || index === values.length - 1) &&
-                                activeStep?.event === 'queue_update'
-                              )
+                    values.map((value, index) => {
+                      const mapEntry = isMap ? value as [number, number] : null
+
+                      return (
+                        <div
+                          key={index}
+                          className={`array-cell ${
+                            isStack ? 'stack-cell' :
+                            isQueue ? 'queue-cell' :
+                            isMap ? 'map-cell' :
+                            isSet ? 'set-cell' : ''
+                          } ${
+                            isStack && index === 0 && activeStep?.event === 'stack_update'
                               ? 'selected'
-                              : !isStack && !isQueue &&
-                                  activeStep?.changed_index === index
+                              : isQueue && (
+                                  (index === 0 || index === values.length - 1) &&
+                                  activeStep?.event === 'queue_update'
+                                )
                                 ? 'selected'
-                                : ''
-                        }`}
-                      >
-                        {isStack && index === 0 ? (
-                          <span className="stack-top-label">TOP</span>
-                        ) : isQueue && index === 0 ? (
-                          <span className="queue-end-label">FRONT</span>
-                        ) : isQueue && index === values.length - 1 ? (
-                          <span className="queue-end-label">REAR</span>
-                        ) : (
-                          <span className="array-index">{index}</span>
-                        )}
-                        <strong>{formatValue(value)}</strong>
-                      </div>
-                    ))
+                                : isMap && activeStep?.event === 'map_update'
+                                  ? 'selected'
+                                  : isSet && activeStep?.event === 'set_update'
+                                    ? 'selected'
+                                    : !isStack && !isQueue && !isMap && !isSet &&
+                                        activeStep?.changed_index === index
+                                      ? 'selected'
+                                      : ''
+                          }`}
+                        >
+                          {isMap && mapEntry ? (
+                            <>
+                              <span className="map-key-label">KEY</span>
+                              <strong>{mapEntry[0]}</strong>
+                              <span className="map-value-label">VALUE</span>
+                              <strong>{mapEntry[1]}</strong>
+                            </>
+                          ) : isSet ? (
+                            <>
+                              <span className="array-index">ELEMENT {index + 1}</span>
+                              <strong>{formatValue(value)}</strong>
+                            </>
+                          ) : (
+                            <>
+                              {isStack && index === 0 ? (
+                                <span className="stack-top-label">TOP</span>
+                              ) : isQueue && index === 0 ? (
+                                <span className="queue-end-label">FRONT</span>
+                              ) : isQueue && index === values.length - 1 ? (
+                                <span className="queue-end-label">REAR</span>
+                              ) : (
+                                <span className="array-index">{index}</span>
+                              )}
+                              <strong>{formatValue(value)}</strong>
+                            </>
+                          )}
+                        </div>
+                      )
+                    })
                   )}
                 </div>
 
@@ -427,10 +467,18 @@ function Visualizer() {
                         ? activeStep?.event === 'vector_update'
                           ? activeStep.description
                           : 'Current vector state'
-                        : activeStep?.changed_index !== null &&
-                            activeStep?.changed_index !== undefined
-                          ? `Changed index: ${activeStep.changed_index}`
-                          : 'Array initialized'}
+                        : isMap
+                          ? activeStep?.event === 'map_update'
+                            ? activeStep.description
+                            : 'Map entries ordered by key'
+                          : isSet
+                            ? activeStep?.event === 'set_update'
+                              ? activeStep.description
+                              : 'Sorted unique set elements'
+                            : activeStep?.changed_index !== null &&
+                                activeStep?.changed_index !== undefined
+                              ? `Changed index: ${activeStep.changed_index}`
+                              : 'Array initialized'}
                 </p>
               </div>
             )
