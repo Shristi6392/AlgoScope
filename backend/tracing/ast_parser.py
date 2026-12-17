@@ -771,10 +771,66 @@ def parse_cpp_ast(cpp_file):
                 **source_range,
             })
 
-        elif kind in (
-            "ForStmt", "WhileStmt", "DoStmt",
-            "SwitchStmt", "CaseStmt", "DefaultStmt",
-        ):
+        elif kind in ("ForStmt", "WhileStmt", "DoStmt"):
+            children = node.get("inner", [])
+
+            if kind == "ForStmt":
+                condition_index = 2
+                body_index = 4
+                loop_type = "for"
+            elif kind == "WhileStmt":
+                condition_index = 0
+                body_index = 1
+                loop_type = "while"
+            else:
+                condition_index = 1
+                body_index = 0
+                loop_type = "do_while"
+
+            condition_node = (
+                children[condition_index]
+                if len(children) > condition_index
+                and isinstance(children[condition_index], dict)
+                and children[condition_index].get("kind")
+                else None
+            )
+
+            body_node = (
+                children[body_index]
+                if len(children) > body_index
+                and isinstance(children[body_index], dict)
+                else None
+            )
+
+            def loop_range(child, prefix):
+                keys = (
+                    "start_offset",
+                    "end_offset",
+                    "end_token_length",
+                    "end_exclusive",
+                )
+
+                if child is None:
+                    return {
+                        f"{prefix}_{key}": None
+                        for key in keys
+                    }
+
+                return {
+                    f"{prefix}_{key}": value
+                    for key, value in get_source_range(child).items()
+                }
+
+            declarations.append({
+                "kind": kind,
+                "loop_type": loop_type,
+                **loop_range(condition_node, "condition"),
+                **loop_range(body_node, "body"),
+                **location,
+                **source_range,
+            })
+
+        elif kind in ("SwitchStmt", "CaseStmt", "DefaultStmt"):
             declarations.append({
                 "kind": kind,
                 "has_else": False,

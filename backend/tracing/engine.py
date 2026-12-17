@@ -19,6 +19,9 @@ class ExecutionStep:
     description: str = ""
     branch: str | None = None
     result: bool | None = None
+    loop_type: str | None = None
+    loop_id: int | None = None
+    iteration: int | None = None
 
 
 @dataclass
@@ -41,6 +44,9 @@ class ExecutionTrace:
                     "description": step.description,
                     "branch": step.branch,
                     "result": step.result,
+                    "loop_type": step.loop_type,
+                    "loop_id": step.loop_id,
+                    "iteration": step.iteration,
                     "variables": {
                         name: {
                             "value": variable.value,

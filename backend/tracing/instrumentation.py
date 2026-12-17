@@ -10,8 +10,34 @@ def build_runtime_header(trace_path):
 
     header = r'''
 #include <fstream>
+#include <map>
 
 namespace algoscope_runtime {
+    inline bool record_loop_condition(
+        bool result,
+        int line,
+        int loop_id,
+        const char* loop_type
+    ) {
+        static std::map<int, int> iterations;
+        int iteration = ++iterations[loop_id];
+
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+
+        if (trace) {
+            trace << "{\"event\":\"loop_condition\","
+                  << "\"loop_type\":\"" << loop_type << "\","
+                  << "\"loop_id\":" << loop_id << ","
+                  << "\"iteration\":" << iteration << ","
+                  << "\"result\":"
+                  << (result ? "true" : "false")
+                  << ",\"line\":" << line << "}"
+                  << '\n';
+        }
+
+        return result;
+    }
+
     inline void emit_int(const char* name, long long value, int line) {
         std::ofstream trace(__TRACE_PATH__, std::ios::app);
 
@@ -163,6 +189,78 @@ def instrument_cpp_source(
             end,
             f"), {line}, {'true' if has_else else 'false'})"
         )
+
+    # Record every supported for, while, and do-while condition check.
+    loop_records = [
+        record for record in records
+        if record.get("kind") in ("ForStmt", "WhileStmt", "DoStmt")
+    ]
+
+    for loop_id, record in enumerate(loop_records):
+        start = record.get("condition_start_offset")
+        end = record.get("condition_end_exclusive")
+
+        if (
+            start is None
+            or end is None
+            or not (0 <= start < end <= len(source_bytes))
+        ):
+            continue
+
+        loop_type = record.get("loop_type")
+        if loop_type not in ("for", "while", "do_while"):
+            continue
+
+        line = record.get("line", 0)
+
+        header_variables = []
+
+        if loop_type == "for":
+            loop_start = record.get("start_offset")
+
+            for variable in supported_variables.values():
+                variable_start = variable.get("start_offset")
+                variable_end = variable.get("end_exclusive")
+                name = variable.get("name")
+
+                if (
+                    variable.get("initialized")
+                    and name
+                    and loop_start is not None
+                    and variable_start is not None
+                    and variable_end is not None
+                    and loop_start <= variable_start
+                    and variable_end <= start
+                ):
+                    header_variables.append(variable)
+
+        if header_variables:
+            emit_hooks = ", ".join(
+                f'algoscope_runtime::emit_int("{variable["name"]}", '
+                f'{variable["name"]}, {line})'
+                for variable in header_variables
+            )
+
+            add_hook(
+                start,
+                "algoscope_runtime::record_loop_condition(("
+                f"({emit_hooks}, "
+            )
+
+            add_hook(
+                end,
+                f')), {line}, {loop_id}, "{loop_type}")'
+            )
+        else:
+            add_hook(
+                start,
+                "algoscope_runtime::record_loop_condition(("
+            )
+
+            add_hook(
+                end,
+                f'), {line}, {loop_id}, "{loop_type}")'
+            )
 
     update_kinds = {
         "assignment",

@@ -180,6 +180,47 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                 )
             )
 
+        elif event_type == "loop_condition":
+            loop_type = event_data.get("loop_type")
+            loop_id = event_data.get("loop_id")
+            iteration = event_data.get("iteration")
+            result = event_data.get("result")
+
+            if (
+                loop_type not in ("for", "while", "do_while")
+                or not isinstance(loop_id, int)
+                or isinstance(loop_id, bool)
+                or loop_id < 0
+                or not isinstance(iteration, int)
+                or isinstance(iteration, bool)
+                or iteration < 1
+                or not isinstance(result, bool)
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid loop condition event.",
+                )
+
+            outcome = "true; loop continues" if result else "false; loop exits"
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="loop_condition",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=(
+                        f"{loop_type} loop check {iteration}: {outcome}"
+                    ),
+                    result=result,
+                    loop_type=loop_type,
+                    loop_id=loop_id,
+                    iteration=iteration,
+                )
+            )
+
     return ExecutionTrace(
         status="completed",
         steps=steps,
