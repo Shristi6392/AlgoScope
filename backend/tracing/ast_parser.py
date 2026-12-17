@@ -334,6 +334,10 @@ def parse_cpp_ast(cpp_file):
             return
 
         kind = node.get("kind")
+
+        if kind != "TranslationUnitDecl" and not is_user_source(node):
+            return
+
         location = get_location(node)
         source_range = get_source_range(node)
 
@@ -385,6 +389,24 @@ def parse_cpp_ast(cpp_file):
                 **source_range,
             })
 
+        elif kind == "TypedefDecl" and node.get("name") and is_user_source(node):
+            declarations.append({
+                "kind": "typedef_alias",
+                "name": node.get("name"),
+                "type": node.get("type", {}).get("qualType"),
+                **location,
+                **source_range,
+            })
+
+        elif kind == "TypeAliasDecl" and node.get("name") and is_user_source(node):
+            declarations.append({
+                "kind": "type_alias",
+                "name": node.get("name"),
+                "type": node.get("type", {}).get("qualType"),
+                **location,
+                **source_range,
+            })
+
         elif kind == "ParmVarDecl" and node.get("name"):
             parameter_type = node.get("type", {}).get("qualType", "")
 
@@ -416,6 +438,24 @@ def parse_cpp_ast(cpp_file):
                 **location,
                 **source_range,
             })
+
+            if node.get("init"):
+                initializer_map = {
+                    "c": "copy",
+                    "call": "direct",
+                    "list": "list",
+                }
+
+                declarations.append({
+                    "kind": "variable_initializer",
+                    "name": node["name"],
+                    "type": variable_type,
+                    "initialization_style": initializer_map.get(
+                        node.get("init"), "other"
+                    ),
+                    **location,
+                    **source_range,
+                })
 
             if "*" in variable_type:
                 declarations.append({
@@ -659,10 +699,6 @@ def parse_cpp_ast(cpp_file):
             **get_source_range(record),
         })
 
-        for child in record.get("inner", []):
-            if isinstance(child, dict):
-                walk(child)
-
     functions = find_user_functions(ast)
 
     for function in functions:
@@ -673,11 +709,6 @@ def parse_cpp_ast(cpp_file):
             **get_location(function),
             **get_source_range(function),
         })
-
-    for function in functions:
-        for child in function.get("inner", []):
-            if isinstance(child, dict):
-                walk(child)
 
     template_kind_map = {
         "FunctionTemplateDecl": "function_template",
