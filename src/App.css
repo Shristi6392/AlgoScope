@@ -842,3 +842,199 @@ button {
   color: #ff6b6b;
   border: 1px solid #7f3030;
 }
+
+/* =========================================
+   ALGOSCOPE - PREMIUM EXECUTION ANIMATIONS
+   ========================================= */
+
+/* Smooth execution panel entrance */
+.execution-panel,
+.array-visualizer,
+.flow-visualizer {
+  animation: panelReveal 0.45s ease both;
+}
+
+@keyframes panelReveal {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Animated array cell updates */
+.array-cell {
+  transition:
+    transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1),
+    background 0.3s ease,
+    border-color 0.3s ease,
+    box-shadow 0.3s ease;
+}
+
+.array-cell.selected {
+  animation: arrayPulse 0.65s ease;
+}
+
+@keyframes arrayPulse {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  45% {
+    transform: translateY(-7px) scale(1.08);
+    box-shadow: 0 0 24px #00d9ff65;
+  }
+  100% {
+    transform: translateY(-4px) scale(1);
+  }
+}
+
+/* Variable cards */
+.variable-card {
+  animation: variableReveal 0.35s ease both;
+  transition:
+    border-color 0.25s ease,
+    transform 0.25s ease,
+    box-shadow 0.25s ease;
+}
+
+.variable-card strong {
+  transition: color 0.25s ease;
+  text-shadow: 0 0 12px #00d9ff25;
+}
+
+.variable-card:hover {
+  box-shadow: 0 5px 22px #00d9ff12;
+}
+
+@keyframes variableReveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Execution timeline */
+.flow-step {
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 0.25s ease,
+    border-color 0.25s ease,
+    background 0.25s ease,
+    box-shadow 0.25s ease;
+}
+
+.flow-step:hover {
+  transform: translateY(-3px);
+  border-color: #00d9ff80;
+}
+
+.flow-step.flow-active {
+  animation: activeEventGlow 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes activeEventGlow {
+  from {
+    box-shadow: 0 0 8px #00d9ff15;
+  }
+  to {
+    box-shadow: 0 0 20px #00d9ff45;
+  }
+}
+
+.flow-number {
+  transition:
+    background 0.25s ease,
+    transform 0.25s ease;
+}
+
+.flow-active .flow-number {
+  animation: numberPop 0.35s ease;
+}
+
+@keyframes numberPop {
+  0% { transform: scale(0.8); }
+  65% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+
+/* Current code line */
+.executing-line {
+  animation: codeLineGlow 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes codeLineGlow {
+  from {
+    background: #16364a;
+  }
+  to {
+    background: #1b4056;
+  }
+}
+
+/* Current event explanation */
+.execution-explanation {
+  animation: explanationReveal 0.3s ease both;
+}
+
+@keyframes explanationReveal {
+  from {
+    opacity: 0.5;
+    transform: translateX(-7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Playback speed selector */
+.playback-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: #8996a7;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.playback-speed select {
+  padding: 9px 12px;
+  color: #00d9ff;
+  background: #0d1117;
+  border: 1px solid #344253;
+  border-radius: 6px;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.playback-speed select:hover,
+.playback-speed select:focus {
+  border-color: #00d9ff;
+  box-shadow: 0 0 10px #00d9ff20;
+}
+
+/* Respect reduced-motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .execution-panel,
+  .array-visualizer,
+  .flow-visualizer,
+  .array-cell,
+  .variable-card,
+  .flow-step,
+  .flow-step.flow-active,
+  .executing-line,
+  .execution-explanation {
+    animation: none !important;
+    transition: none !important;
+  }
+}
