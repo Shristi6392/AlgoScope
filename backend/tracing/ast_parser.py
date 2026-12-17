@@ -729,13 +729,55 @@ def parse_cpp_ast(cpp_file):
                 **source_range,
             })
 
+        elif kind == "IfStmt":
+            children = [
+                child for child in node.get("inner", [])
+                if isinstance(child, dict)
+            ]
+
+            def prefixed_range(child, prefix):
+                if child is None:
+                    return {
+                        f"{prefix}_{key}": None
+                        for key in (
+                            "start_offset",
+                            "end_offset",
+                            "end_token_length",
+                            "end_exclusive",
+                        )
+                    }
+
+                return {
+                    f"{prefix}_{key}": value
+                    for key, value in get_source_range(child).items()
+                }
+
+            declarations.append({
+                "kind": "IfStmt",
+                "has_else": node.get("hasElse", False),
+                **prefixed_range(
+                    children[0] if len(children) > 0 else None,
+                    "condition",
+                ),
+                **prefixed_range(
+                    children[1] if len(children) > 1 else None,
+                    "then",
+                ),
+                **prefixed_range(
+                    children[2] if len(children) > 2 else None,
+                    "else",
+                ),
+                **location,
+                **source_range,
+            })
+
         elif kind in (
-            "IfStmt", "ForStmt", "WhileStmt", "DoStmt",
+            "ForStmt", "WhileStmt", "DoStmt",
             "SwitchStmt", "CaseStmt", "DefaultStmt",
         ):
             declarations.append({
                 "kind": kind,
-                "has_else": node.get("hasElse", False),
+                "has_else": False,
                 **location,
                 **source_range,
             })

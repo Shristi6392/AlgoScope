@@ -33,7 +33,6 @@ def parse_gdb_output(output: str) -> ExecutionTrace:
 
         if marker:
             save_snapshot()
-
             current_step = int(marker.group(1))
             current_variables = {}
             continue
@@ -61,6 +60,17 @@ def parse_gdb_output(output: str) -> ExecutionTrace:
     )
 
 
+def copy_variables(variables):
+    return {
+        name: VariableState(
+            value=variable.value,
+            initialized=variable.initialized,
+            type=variable.type,
+        )
+        for name, variable in variables.items()
+    }
+
+
 def parse_runtime_events(output: str) -> ExecutionTrace:
     steps = []
     current_variables = {}
@@ -80,54 +90,95 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                 error="Invalid runtime event JSON.",
             )
 
-        if event_data.get("event") != "variable_update":
-            continue
-
-        name = event_data.get("name")
-        value = event_data.get("value")
-        line = event_data.get("line", 0)
-        variable_type = event_data.get("type", "unknown")
-
-        if (
-            not isinstance(name, str)
-            or not name.isidentifier()
-            or isinstance(value, bool)
-            or not isinstance(value, (int, float, str))
-            or not isinstance(line, int)
-            or line < 0
-            or not isinstance(variable_type, str)
-        ):
+        if not isinstance(event_data, dict):
             return ExecutionTrace(
                 status="error",
                 steps=steps,
-                error="Invalid variable update event.",
+                error="Runtime event must be a JSON object.",
             )
 
-        current_variables[name] = VariableState(
-            value=value,
-            initialized=True,
-            type=variable_type,
-        )
+        event_type = event_data.get("event")
+        line = event_data.get("line", 0)
 
-        step_index = len(steps) + 1
-
-        steps.append(
-            ExecutionStep(
-                step_index=step_index,
-                line=line,
-                event="variable_update",
-                variables={
-                    key: VariableState(
-                        value=variable.value,
-                        initialized=variable.initialized,
-                        type=variable.type,
-                    )
-                    for key, variable in current_variables.items()
-                },
-                function="main",
-                description=f"{name} updated to {value}",
+        if not isinstance(line, int) or isinstance(line, bool) or line < 0:
+            return ExecutionTrace(
+                status="error",
+                steps=steps,
+                error="Invalid runtime event line.",
             )
-        )
+
+        if event_type == "variable_update":
+            name = event_data.get("name")
+            value = event_data.get("value")
+            variable_type = event_data.get("type", "unknown")
+
+            if (
+                not isinstance(name, str)
+                or not name.isidentifier()
+                or isinstance(value, bool)
+                or not isinstance(value, (int, float, str))
+                or not isinstance(variable_type, str)
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid variable update event.",
+                )
+
+            current_variables[name] = VariableState(
+                value=value,
+                initialized=True,
+                type=variable_type,
+            )
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="variable_update",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=f"{name} updated to {value}",
+                )
+            )
+
+        elif event_type == "branch":
+            branch = event_data.get("branch")
+            result = event_data.get("result")
+
+            if (
+                branch not in ("if", "else", "none")
+                or not isinstance(result, bool)
+                or (result and branch != "if")
+                or (not result and branch == "if")
+                or (branch == "none" and result)
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid branch event.",
+                )
+
+            description = (
+                "if branch taken"
+                if branch == "if"
+                else "else branch taken"
+                if branch == "else"
+                else "condition false; no else branch"
+            )
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="branch",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=description,
+                    branch=branch,
+                    result=result,
+                )
+            )
 
     return ExecutionTrace(
         status="completed",

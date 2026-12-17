@@ -8,26 +8,42 @@ from .ast_parser import parse_cpp_ast
 def build_runtime_header(trace_path):
     trace_path_literal = json.dumps(trace_path)
 
-    return f'''
+    header = r'''
 #include <fstream>
 
-namespace algoscope_runtime {{
-    inline void emit_int(const char* name, long long value, int line) {{
-        std::ofstream trace({trace_path_literal}, std::ios::app);
+namespace algoscope_runtime {
+    inline void emit_int(const char* name, long long value, int line) {
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
 
-        if (trace) {{
-            trace << "{{\\\"event\\\":\\\"variable_update\\\","
-                  << "\\\"name\\\":\\\"" << name << "\\\","
-                  << "\\\"value\\\":" << value << ","
-                  << "\\\"line\\\":" << line << ","
-                  << "\\\"type\\\":\\\"int\\\"}}"
-                  << '\\n';
-        }}
-    }}
-}}
+        if (trace) {
+            trace << "{\"event\":\"variable_update\","
+                  << "\"name\":\"" << name << "\","
+                  << "\"value\":" << value << ","
+                  << "\"line\":" << line << ","
+                  << "\"type\":\"int\"}"
+                  << '\n';
+        }
+    }
+
+    inline bool record_condition(bool result, int line, bool has_else) {
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+
+        if (trace) {
+            trace << "{\"event\":\"branch\",\"branch\":\""
+                  << (result ? "if" : (has_else ? "else" : "none"))
+                  << "\",\"result\":"
+                  << (result ? "true" : "false")
+                  << ",\"line\":" << line << "}\n";
+        }
+
+        return result;
+    }
+}
 
 #line 1 "algoscope_user.cpp"
 '''
+
+    return header.replace("__TRACE_PATH__", trace_path_literal)
 
 
 def is_supported_int(type_name):
@@ -81,11 +97,14 @@ def instrument_cpp_source(
 
     edits = {}
 
-    def add_hook(position, name, line):
+    def add_hook(position, hook):
+        edits.setdefault(position, []).append(hook.encode("utf-8"))
+
+    def add_variable_hook(position, name, line):
         hook = (
             f'\nalgoscope_runtime::emit_int("{name}", {name}, {line});\n'
         )
-        edits.setdefault(position, []).append(hook.encode("utf-8"))
+        add_hook(position, hook)
 
     declaration_statements = [
         record for record in records
@@ -113,7 +132,37 @@ def instrument_cpp_source(
                 and start <= variable_start
                 and variable_end <= end
             ):
-                add_hook(end, name, statement.get("line", 0))
+                add_variable_hook(
+                    end, name, statement.get("line", 0)
+                )
+
+    # Record the actual result of each supported if condition.
+    for record in records:
+        if record.get("kind") != "IfStmt":
+            continue
+
+        start = record.get("condition_start_offset")
+        end = record.get("condition_end_exclusive")
+
+        if (
+            start is None
+            or end is None
+            or not (0 <= start < end <= len(source_bytes))
+        ):
+            continue
+
+        line = record.get("line", 0)
+        has_else = record.get("has_else", False)
+
+        add_hook(
+            start,
+            "algoscope_runtime::record_condition(("
+        )
+
+        add_hook(
+            end,
+            f"), {line}, {'true' if has_else else 'false'})"
+        )
 
     update_kinds = {
         "assignment",
@@ -138,7 +187,9 @@ def instrument_cpp_source(
         statement_end = find_statement_end(source_bytes, end)
 
         if statement_end is not None:
-            add_hook(statement_end, name, record.get("line", 0))
+            add_variable_hook(
+                statement_end, name, record.get("line", 0)
+            )
 
     instrumented = source_bytes
 

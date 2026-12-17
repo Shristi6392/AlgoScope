@@ -1,4 +1,3 @@
-
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -18,6 +17,8 @@ class ExecutionStep:
     variables: dict[str, VariableState] = field(default_factory=dict)
     function: str = "main"
     description: str = ""
+    branch: str | None = None
+    result: bool | None = None
 
 
 @dataclass
@@ -38,6 +39,8 @@ class ExecutionTrace:
                     "event": step.event,
                     "function": step.function,
                     "description": step.description,
+                    "branch": step.branch,
+                    "result": step.result,
                     "variables": {
                         name: {
                             "value": variable.value,
@@ -50,4 +53,3 @@ class ExecutionTrace:
                 for step in self.steps
             ],
         }
-
