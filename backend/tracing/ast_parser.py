@@ -435,6 +435,13 @@ def parse_cpp_ast(cpp_file):
                 **source_range,
             })
 
+        elif kind == "DeclStmt":
+            declarations.append({
+                "kind": "declaration_statement",
+                **location,
+                **source_range,
+            })
+
         elif kind == "ParmVarDecl" and node.get("name"):
             parameter_type = node.get("type", {}).get("qualType", "")
 
@@ -620,8 +627,31 @@ def parse_cpp_ast(cpp_file):
             })
 
         elif kind == "BinaryOperator":
+            children = node.get("inner", [])
+            operator = node.get("opcode")
+            target_name = find_decl_name(children[0]) if children else None
+
             declarations.append({
                 "kind": "binary_operator",
+                "operator": operator,
+                **location,
+                **source_range,
+            })
+
+            if operator == "=":
+                declarations.append({
+                    "kind": "assignment",
+                    "name": target_name,
+                    "operator": operator,
+                    **location,
+                    **source_range,
+                })
+
+        elif kind == "CompoundAssignOperator":
+            children = node.get("inner", [])
+            declarations.append({
+                "kind": "compound_assignment",
+                "name": find_decl_name(children[0]) if children else None,
                 "operator": node.get("opcode"),
                 **location,
                 **source_range,
@@ -638,6 +668,18 @@ def parse_cpp_ast(cpp_file):
                 **location,
                 **source_range,
             })
+
+            if operator in ("++", "--"):
+                declarations.append({
+                    "kind": "unary_update",
+                    "name": operand_name,
+                    "operator": operator,
+                    "position": (
+                        "postfix" if node.get("isPostfix") else "prefix"
+                    ),
+                    **location,
+                    **source_range,
+                })
 
             if operator == "&":
                 declarations.append({
