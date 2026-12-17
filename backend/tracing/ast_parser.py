@@ -144,6 +144,52 @@ def parse_cpp_ast(cpp_file):
         search(node)
         return functions
 
+    def find_user_lambdas(node):
+        lambdas = []
+
+        def search(current):
+            if not isinstance(current, dict):
+                return
+
+            if current.get("kind") == "LambdaExpr" and is_user_source(current):
+                lambdas.append(current)
+
+            for child in current.get("inner", []):
+                search(child)
+
+        search(node)
+        return lambdas
+
+    def find_user_templates(node):
+        templates = []
+
+        template_kinds = {
+            "FunctionTemplateDecl",
+            "ClassTemplateDecl",
+            "TemplateTypeParmDecl",
+            "ClassTemplateSpecializationDecl",
+        }
+
+        def search(current):
+            if not isinstance(current, dict):
+                return
+
+            kind = current.get("kind")
+
+            if (
+                kind in template_kinds
+                and current.get("name")
+                and not current.get("isImplicit", False)
+                and is_user_source(current)
+            ):
+                templates.append(current)
+
+            for child in current.get("inner", []):
+                search(child)
+
+        search(node)
+        return templates
+
     def find_callee_name(node):
         if not isinstance(node, dict):
             return None
@@ -394,5 +440,77 @@ def parse_cpp_ast(cpp_file):
         for child in function.get("inner", []):
             if isinstance(child, dict):
                 walk(child)
+
+    template_kind_map = {
+        "FunctionTemplateDecl": "function_template",
+        "ClassTemplateDecl": "class_template",
+        "TemplateTypeParmDecl": "template_parameter",
+        "ClassTemplateSpecializationDecl": "class_template_specialization",
+    }
+
+    for template_node in find_user_templates(ast):
+        kind = template_node.get("kind")
+
+        declarations.append({
+            "kind": template_kind_map[kind],
+            "name": template_node.get("name"),
+            "type": template_node.get("type", {}).get("qualType"),
+            "depth": template_node.get("depth"),
+            "index": template_node.get("index"),
+            "is_parameter_pack": template_node.get("isParameterPack", False),
+            **get_location(template_node),
+            **get_source_range(template_node),
+        })
+
+    for lambda_node in find_user_lambdas(ast):
+        lambda_location = get_location(lambda_node)
+        lambda_range = get_source_range(lambda_node)
+
+        declarations.append({
+            "kind": "lambda_expression",
+            "name": None,
+            **lambda_location,
+            **lambda_range,
+        })
+
+        record = next(
+            (
+                child for child in lambda_node.get("inner", [])
+                if isinstance(child, dict)
+                and child.get("kind") == "CXXRecordDecl"
+            ),
+            None,
+        )
+
+        if record:
+            for member in record.get("inner", []):
+                if not isinstance(member, dict) or member.get("kind") != "FieldDecl":
+                    continue
+
+                capture_type = member.get("type", {}).get("qualType", "")
+
+                declarations.append({
+                    "kind": "lambda_capture",
+                    "type": capture_type,
+                    "capture_mode": (
+                        "reference" if "&" in capture_type else "value"
+                    ),
+                    **lambda_location,
+                })
+
+        for child in lambda_node.get("inner", []):
+            if isinstance(child, dict) and child.get("kind") == "CXXRecordDecl":
+                for member in child.get("inner", []):
+                    if isinstance(member, dict) and member.get("kind") == "CXXMethodDecl":
+                        if member.get("name") == "operator()":
+                            for parameter in member.get("inner", []):
+                                if isinstance(parameter, dict) and parameter.get("kind") == "ParmVarDecl":
+                                    declarations.append({
+                                        "kind": "lambda_parameter",
+                                        "name": parameter.get("name"),
+                                        "type": parameter.get("type", {}).get("qualType"),
+                                        **get_location(parameter),
+                                        **get_source_range(parameter),
+                                    })
 
     return declarations
