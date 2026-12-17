@@ -571,6 +571,22 @@ function Visualizer() {
                     <div className="variable-card" key={name}>
                       <span>{name} · {variable.type}</span>
                       <strong>{formatValue(variable.value)}</strong>
+
+                      {typeof variable.value === 'string' && (
+                        <div className="string-character-strip">
+                          {Array.from(variable.value).map((character, index) => (
+                            <div
+                              className="string-character"
+                              key={`${index}-${character}`}
+                              title={`Character ${index}`}
+                              style={{ animationDelay: `${index * 45}ms` }}
+                            >
+                              {character === ' ' ? '\u00A0' : character}
+                              <small>{index}</small>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

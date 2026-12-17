@@ -323,6 +323,13 @@ def parse_cpp_ast(cpp_file):
         if node.get("kind") == "DeclRefExpr":
             return node.get("referencedDecl", {}).get("name")
 
+        if node.get("kind") == "CXXOperatorCallExpr":
+            children = node.get("inner", [])
+            if len(children) > 1:
+                object_name = find_decl_name(children[1])
+                if object_name:
+                    return object_name
+
         for child in node.get("inner", []):
             name = find_decl_name(child)
             if name:
@@ -575,13 +582,32 @@ def parse_cpp_ast(cpp_file):
             )
 
             if callee_name and callee_name.startswith("operator"):
+                operator = callee_name[8:]
+                object_name = (
+                    find_decl_name(children[1]) if len(children) > 1
+                    else None
+                )
+
                 declarations.append({
                     "kind": "operator_call",
                     "name": callee_name,
-                    "operator": callee_name[8:],
+                    "operator": operator,
+                    "object_name": object_name,
                     **location,
                     **source_range,
                 })
+
+                if operator in {
+                    "+=", "-=", "*=", "/=", "%=", "&=", "|=",
+                    "^=", "<<=", ">>=",
+                }:
+                    declarations.append({
+                        "kind": "compound_assignment",
+                        "name": object_name,
+                        "operator": operator,
+                        **location,
+                        **source_range,
+                    })
 
         elif kind == "CXXMemberCallExpr":
             children = node.get("inner", [])

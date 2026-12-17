@@ -920,6 +920,58 @@ button {
   }
 }
 
+/* Animated string character visualization */
+
+.string-character-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 5px;
+}
+
+.string-character {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  min-height: 43px;
+  padding: 5px 7px;
+  color: #00e5ff;
+  background: linear-gradient(145deg, #142b38, #101923);
+  border: 1px solid #24536a;
+  border-radius: 6px;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 16px;
+  animation: stringCharacterReveal 0.3s ease both;
+  transition: all 0.2s ease;
+}
+
+.string-character:hover {
+  color: #ffffff;
+  border-color: #00d9ff;
+  background: #17394a;
+  box-shadow: 0 0 14px #00d9ff35;
+  transform: translateY(-3px);
+}
+
+.string-character small {
+  margin-top: 3px;
+  color: #718096;
+  font-size: 9px;
+}
+
+@keyframes stringCharacterReveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 /* Execution timeline */
 .flow-step {
   cursor: pointer;

@@ -15,6 +15,7 @@ def build_runtime_header(trace_path):
 #include <map>
 #include <stack>
 #include <queue>
+#include <string>
 #include <vector>
 
 namespace algoscope_runtime {
@@ -54,6 +55,65 @@ namespace algoscope_runtime {
                   << "\"type\":\"int\"}"
                   << '\n';
         }
+    }
+
+    inline void write_json_string(
+        std::ofstream& trace,
+        const std::string& value
+    ) {
+        static const char hex[] = "0123456789abcdef";
+        trace << '"';
+
+        for (unsigned char ch : value) {
+            switch (ch) {
+                case '"': trace << "\\\""; break;
+                case '\\': trace << "\\\\"; break;
+                case '\b': trace << "\\b"; break;
+                case '\f': trace << "\\f"; break;
+                case '\n': trace << "\\n"; break;
+                case '\r': trace << "\\r"; break;
+                case '\t': trace << "\\t"; break;
+                default:
+                    if (ch < 0x20) {
+                        trace << "\\u00"
+                              << hex[(ch >> 4) & 0x0f]
+                              << hex[ch & 0x0f];
+                    } else {
+                        trace << static_cast<char>(ch);
+                    }
+            }
+        }
+
+        trace << '"';
+    }
+
+    inline void emit_string(
+        const char* name,
+        const std::string& value,
+        int line
+    ) {
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+        if (!trace) return;
+
+        trace << "{\"event\":\"variable_update\",\"name\":";
+        write_json_string(trace, name);
+        trace << ",\"value\":";
+        write_json_string(trace, value);
+        trace << ",\"line\":" << line
+              << ",\"type\":\"string\"}" << '\n';
+    }
+
+    template <std::size_t N>
+    inline void emit_char_array(
+        const char* name,
+        const char (&values)[N],
+        int line
+    ) {
+        std::string value;
+        for (std::size_t i = 0; i < N && values[i] != '\0'; ++i) {
+            value += values[i];
+        }
+        emit_string(name, value, line);
     }
 
     template <std::size_t N>
@@ -305,6 +365,17 @@ def is_supported_int_queue(type_name):
     ) is not None
 
 
+
+def is_supported_string(type_name):
+    normalized = " ".join(type_name.split())
+    return re.fullmatch(r"(?:class\s+)?(?:std::)?string", normalized) is not None
+
+
+def is_supported_char_array(type_name):
+    normalized = " ".join(type_name.split())
+    return re.fullmatch(r"char\s*\[\s*\d+\s*\]", normalized) is not None
+
+
 def is_simple_statement(source_bytes, start_offset):
     boundaries = [
         source_bytes.rfind(b"{", 0, start_offset),
@@ -384,6 +455,22 @@ def instrument_cpp_source(
     }
 
 
+    supported_strings = {
+        record["name"]: record
+        for record in records
+        if record.get("kind") == "variable"
+        and record.get("name")
+        and is_supported_string(record.get("type", ""))
+    }
+
+    supported_char_arrays = {
+        record["name"]: record
+        for record in records
+        if record.get("kind") == "variable"
+        and record.get("name")
+        and is_supported_char_array(record.get("type", ""))
+    }
+
     linked_node_types = set()
 
     for match in re.finditer(
@@ -424,6 +511,18 @@ def instrument_cpp_source(
     def add_variable_hook(position, name, line):
         hook = (
             f'\nalgoscope_runtime::emit_int("{name}", {name}, {line});\n'
+        )
+        add_hook(position, hook)
+
+    def add_string_hook(position, name, line):
+        hook = (
+            f'\nalgoscope_runtime::emit_string("{name}", {name}, {line});\n'
+        )
+        add_hook(position, hook)
+
+    def add_char_array_hook(position, name, line):
+        hook = (
+            f'\nalgoscope_runtime::emit_char_array("{name}", {name}, {line});\n'
         )
         add_hook(position, hook)
 
@@ -519,6 +618,30 @@ def instrument_cpp_source(
                 add_vector_hook(
                     end, name, statement.get("line", 0), "initialize"
                 )
+
+        for name, variable in supported_strings.items():
+            variable_start = variable.get("start_offset")
+            variable_end = variable.get("end_exclusive")
+            if (
+                variable.get("initialized")
+                and variable_start is not None
+                and variable_end is not None
+                and start <= variable_start
+                and variable_end <= end
+            ):
+                add_string_hook(end, name, statement.get("line", 0))
+
+        for name, variable in supported_char_arrays.items():
+            variable_start = variable.get("start_offset")
+            variable_end = variable.get("end_exclusive")
+            if (
+                variable.get("initialized")
+                and variable_start is not None
+                and variable_end is not None
+                and start <= variable_start
+                and variable_end <= end
+            ):
+                add_char_array_hook(end, name, statement.get("line", 0))
 
     for statement in declaration_statements:
         start = statement.get("start_offset")
@@ -776,6 +899,14 @@ def instrument_cpp_source(
                     record.get("line", 0),
                     "update",
                 )
+
+        if name in supported_strings:
+            add_string_hook(statement_end, name, record.get("line", 0))
+            continue
+
+        if name in supported_char_arrays:
+            add_char_array_hook(statement_end, name, record.get("line", 0))
+            continue
 
         if name in supported_arrays:
             matching_accesses = [
