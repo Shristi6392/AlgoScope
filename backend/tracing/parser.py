@@ -159,7 +159,7 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                 or not isinstance(changed_index, int)
                 or isinstance(changed_index, bool)
                 or changed_index < -1
-                or (changed_index >= len(values))
+                or changed_index >= len(values)
             ):
                 return ExecutionTrace(
                     status="error",
@@ -188,6 +188,50 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     changed_index=(
                         None if changed_index == -1 else changed_index
                     ),
+                )
+            )
+
+        elif event_type == "vector_update":
+            name = event_data.get("name")
+            values = event_data.get("values")
+            operation = event_data.get("operation")
+
+            if (
+                not isinstance(name, str)
+                or not name.isidentifier()
+                or not isinstance(values, list)
+                or not all(
+                    isinstance(value, int) and not isinstance(value, bool)
+                    for value in values
+                )
+                or operation not in ("initialize", "push_back", "pop_back")
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid vector update event.",
+                )
+
+            current_variables[name] = VariableState(
+                value=copy.deepcopy(values),
+                initialized=True,
+                type="vector<int>",
+            )
+
+            descriptions = {
+                "initialize": f"{name} initialized: {values}",
+                "push_back": f"{name}: push_back → {values}",
+                "pop_back": f"{name}: pop_back → {values}",
+            }
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="vector_update",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=descriptions[operation],
                 )
             )
 

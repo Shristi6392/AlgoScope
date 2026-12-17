@@ -3,6 +3,7 @@ import * as monaco from 'monaco-editor'
 import { useEffect, useRef, useState } from 'react'
 import {
   Play,
+  Pause,
   SkipBack,
   SkipForward,
   RotateCcw,
@@ -88,6 +89,8 @@ function Visualizer() {
 
   const [code, setCode] = useState(initialCode)
   const [currentStep, setCurrentStep] = useState(0)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [playbackSpeed, setPlaybackSpeed] = useState(1)
   const [sending, setSending] = useState(false)
   const [apiMessage, setApiMessage] = useState('')
   const [executionOutput, setExecutionOutput] = useState('')
@@ -112,6 +115,7 @@ function Visualizer() {
   )
 
   const sendCodeToBackend = async () => {
+    setIsPlaying(false)
     setSending(true)
     setApiMessage('')
     setExecutionTrace(null)
@@ -193,7 +197,30 @@ function Visualizer() {
     }
   }, [currentStep, executionTrace])
 
+  useEffect(() => {
+    if (!isPlaying || steps.length === 0) return
+
+    if (currentStep >= steps.length - 1) {
+      setIsPlaying(false)
+      return
+    }
+
+    const timer = window.setInterval(() => {
+      setCurrentStep((previous) => {
+        if (previous >= steps.length - 1) {
+          setIsPlaying(false)
+          return previous
+        }
+
+        return previous + 1
+      })
+    }, 1000 / playbackSpeed)
+
+    return () => window.clearInterval(timer)
+  }, [isPlaying, currentStep, steps.length, playbackSpeed])
+
   const resetExecution = () => {
+    setIsPlaying(false)
     setCurrentStep(0)
   }
 
@@ -281,11 +308,15 @@ function Visualizer() {
                     } ${
                       currentStep > index ? 'flow-completed' : ''
                     }`}
-                    onClick={() => setCurrentStep(index)}
+                    onClick={() => {
+                      setIsPlaying(false)
+                      setCurrentStep(index)
+                    }}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
+                        setIsPlaying(false)
                         setCurrentStep(index)
                       }
                     }}
@@ -311,8 +342,16 @@ function Visualizer() {
           {arrayEntries.map(([name, variable]) => (
             <div className="array-visualizer" key={name}>
               <div className="array-heading">
-                <h3>Array Visualization</h3>
-                <span>{name}[]</span>
+                <h3>
+                  {variable.type === 'vector<int>'
+                    ? 'Vector Visualization'
+                    : 'Array Visualization'}
+                </h3>
+                <span>
+                  {variable.type === 'vector<int>'
+                    ? `${name} (vector)`
+                    : `${name}[]`}
+                </span>
               </div>
 
               <div className="array-cells">
@@ -332,10 +371,14 @@ function Visualizer() {
               </div>
 
               <p className="array-status">
-                {activeStep?.changed_index !== null &&
-                activeStep?.changed_index !== undefined
-                  ? `Changed index: ${activeStep.changed_index}`
-                  : 'Array initialized'}
+                {variable.type === 'vector<int>'
+                  ? activeStep?.event === 'vector_update'
+                    ? activeStep.description
+                    : 'Current vector state'
+                  : activeStep?.changed_index !== null &&
+                      activeStep?.changed_index !== undefined
+                    ? `Changed index: ${activeStep.changed_index}`
+                    : 'Array initialized'}
               </p>
             </div>
           ))}
@@ -352,9 +395,10 @@ function Visualizer() {
               </button>
 
               <button
-                onClick={() =>
+                onClick={() => {
+                  setIsPlaying(false)
                   setCurrentStep((step) => Math.max(0, step - 1))
-                }
+                }}
                 disabled={currentStep === 0 || steps.length === 0}
               >
                 <SkipBack size={15} /> Previous
@@ -362,25 +406,39 @@ function Visualizer() {
 
               <button
                 className="primary-button"
-                onClick={() =>
-                  setCurrentStep((step) =>
-                    Math.min(steps.length - 1, step + 1)
-                  )
-                }
-                disabled={
-                  steps.length === 0 ||
-                  currentStep >= steps.length - 1
-                }
+                onClick={() => {
+                  if (currentStep >= steps.length - 1) {
+                    setCurrentStep(0)
+                    setIsPlaying(true)
+                  } else {
+                    setIsPlaying((playing) => !playing)
+                  }
+                }}
+                disabled={steps.length === 0}
               >
-                <Play size={15} /> Next Step
+                {isPlaying ? <Pause size={15} /> : <Play size={15} />}
+                {isPlaying ? 'Pause' : currentStep >= steps.length - 1 ? 'Replay' : 'Play'}
               </button>
 
+              <label className="playback-speed">
+                Speed
+                <select
+                  value={playbackSpeed}
+                  onChange={(event) => setPlaybackSpeed(Number(event.target.value))}
+                >
+                  <option value={0.5}>0.5×</option>
+                  <option value={1}>1×</option>
+                  <option value={2}>2×</option>
+                </select>
+              </label>
+
               <button
-                onClick={() =>
+                onClick={() => {
+                  setIsPlaying(false)
                   setCurrentStep((step) =>
                     Math.min(steps.length - 1, step + 1)
                   )
-                }
+                }}
                 disabled={
                   steps.length === 0 ||
                   currentStep >= steps.length - 1

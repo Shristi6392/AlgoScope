@@ -13,6 +13,7 @@ def build_runtime_header(trace_path):
 #include <cstddef>
 #include <fstream>
 #include <map>
+#include <vector>
 
 namespace algoscope_runtime {
     inline bool record_loop_condition(
@@ -80,6 +81,32 @@ namespace algoscope_runtime {
         }
     }
 
+    inline void emit_int_vector(
+        const char* name,
+        const std::vector<int>& values,
+        int line,
+        const char* operation
+    ) {
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+
+        if (trace) {
+            trace << "{\"event\":\"vector_update\","
+                  << "\"name\":\"" << name << "\","
+                  << "\"values\":[";
+
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                if (i > 0) {
+                    trace << ",";
+                }
+                trace << values[i];
+            }
+
+            trace << "],\"line\":" << line
+                  << ",\"operation\":\"" << operation << "\"}"
+                  << '\n';
+        }
+    }
+
     inline bool record_condition(bool result, int line, bool has_else) {
         std::ofstream trace(__TRACE_PATH__, std::ios::app);
 
@@ -109,6 +136,14 @@ def is_supported_int(type_name):
 def is_supported_int_array(type_name):
     normalized = " ".join(type_name.replace("const", "").split())
     return re.fullmatch(r"(?:signed )?int\[\d+\]", normalized) is not None
+
+
+def is_supported_int_vector(type_name):
+    normalized = " ".join(type_name.split())
+    return re.fullmatch(
+        r"(?:std::)?vector\s*<\s*int\s*>",
+        normalized,
+    ) is not None
 
 
 def is_simple_statement(source_bytes, start_offset):
@@ -164,6 +199,15 @@ def instrument_cpp_source(
         and is_supported_int_array(record.get("type", ""))
     }
 
+    supported_vectors = {
+        record["name"]: record
+        for record in records
+        if record.get("kind") == "variable"
+        and record.get("name")
+        and record.get("initialized")
+        and is_supported_int_vector(record.get("type", ""))
+    }
+
     edits = {}
 
     def add_hook(position, hook):
@@ -179,6 +223,13 @@ def instrument_cpp_source(
         hook = (
             f'\nalgoscope_runtime::emit_int_array('
             f'"{name}", {name}, {line}, {changed_index});\n'
+        )
+        add_hook(position, hook)
+
+    def add_vector_hook(position, name, line, operation):
+        hook = (
+            f'\nalgoscope_runtime::emit_int_vector('
+            f'"{name}", {name}, {line}, "{operation}");\n'
         )
         add_hook(position, hook)
 
@@ -224,6 +275,20 @@ def instrument_cpp_source(
             ):
                 add_array_hook(
                     end, name, statement.get("line", 0)
+                )
+
+        for name, variable in supported_vectors.items():
+            variable_start = variable.get("start_offset")
+            variable_end = variable.get("end_exclusive")
+
+            if (
+                variable_start is not None
+                and variable_end is not None
+                and start <= variable_start
+                and variable_end <= end
+            ):
+                add_vector_hook(
+                    end, name, statement.get("line", 0), "initialize"
                 )
 
     # Record the actual result of each supported if condition.
@@ -388,6 +453,41 @@ def instrument_cpp_source(
             add_variable_hook(
                 statement_end, name, record.get("line", 0)
             )
+
+    # Capture vector contents after push_back and pop_back operations.
+    for record in records:
+        if record.get("kind") != "container_operation":
+            continue
+
+        operation = record.get("name")
+        name = record.get("container_variable")
+
+        if operation not in {"push_back", "pop_back"}:
+            continue
+
+        if not name or name not in supported_vectors:
+            continue
+
+        start = record.get("start_offset")
+        end = record.get("end_exclusive")
+
+        if start is None or end is None:
+            continue
+
+        if not is_simple_statement(source_bytes, start):
+            continue
+
+        statement_end = find_statement_end(source_bytes, end)
+
+        if statement_end is None:
+            continue
+
+        add_vector_hook(
+            statement_end,
+            name,
+            record.get("line", 0),
+            operation,
+        )
 
     instrumented = source_bytes
 
