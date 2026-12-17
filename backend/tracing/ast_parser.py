@@ -422,6 +422,31 @@ def parse_cpp_ast(cpp_file):
                     **source_range,
                 })
 
+                if node["name"].startswith("operator"):
+                    declarations.append({
+                        "kind": "operator_overload",
+                        "name": node["name"],
+                        "operator": node["name"][8:],
+                        "type": node.get("type", {}).get("qualType"),
+                        **location,
+                        **source_range,
+                    })
+
+        elif kind == "CXXOperatorCallExpr" and is_user_source(node):
+            children = node.get("inner", [])
+            callee_name = (
+                find_callee_name(children[0]) if children else None
+            )
+
+            if callee_name and callee_name.startswith("operator"):
+                declarations.append({
+                    "kind": "operator_call",
+                    "name": callee_name,
+                    "operator": callee_name[8:],
+                    **location,
+                    **source_range,
+                })
+
         elif kind == "MemberExpr":
             declarations.append({
                 "kind": "member_access",
