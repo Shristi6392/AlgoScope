@@ -1,3 +1,4 @@
+import copy
 import json
 import re
 
@@ -20,7 +21,7 @@ def parse_gdb_output(output: str) -> ExecutionTrace:
                     step_index=current_step,
                     line=0,
                     event="locals_snapshot",
-                    variables=current_variables.copy(),
+                    variables=copy_variables(current_variables),
                     function="main",
                     description="GDB local-variable snapshot",
                 )
@@ -63,7 +64,7 @@ def parse_gdb_output(output: str) -> ExecutionTrace:
 def copy_variables(variables):
     return {
         name: VariableState(
-            value=variable.value,
+            value=copy.deepcopy(variable.value),
             initialized=variable.initialized,
             type=variable.type,
         )
@@ -139,6 +140,54 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     variables=copy_variables(current_variables),
                     function="main",
                     description=f"{name} updated to {value}",
+                )
+            )
+
+        elif event_type == "array_update":
+            name = event_data.get("name")
+            values = event_data.get("values")
+            changed_index = event_data.get("changed_index", -1)
+
+            if (
+                not isinstance(name, str)
+                or not name.isidentifier()
+                or not isinstance(values, list)
+                or not all(
+                    isinstance(value, int) and not isinstance(value, bool)
+                    for value in values
+                )
+                or not isinstance(changed_index, int)
+                or isinstance(changed_index, bool)
+                or changed_index < -1
+                or (changed_index >= len(values))
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid array update event.",
+                )
+
+            current_variables[name] = VariableState(
+                value=copy.deepcopy(values),
+                initialized=True,
+                type="int[]",
+            )
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="array_update",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=(
+                        f"{name} initialized: {values}"
+                        if changed_index == -1
+                        else f"{name}[{changed_index}] updated: {values}"
+                    ),
+                    changed_index=(
+                        None if changed_index == -1 else changed_index
+                    ),
                 )
             )
 

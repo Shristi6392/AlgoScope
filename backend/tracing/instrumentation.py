@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 from pathlib import Path
 
@@ -9,6 +10,7 @@ def build_runtime_header(trace_path):
     trace_path_literal = json.dumps(trace_path)
 
     header = r'''
+#include <cstddef>
 #include <fstream>
 #include <map>
 
@@ -51,6 +53,33 @@ namespace algoscope_runtime {
         }
     }
 
+    template <std::size_t N>
+    inline void emit_int_array(
+        const char* name,
+        const int (&values)[N],
+        int line,
+        int changed_index = -1
+    ) {
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+
+        if (trace) {
+            trace << "{\"event\":\"array_update\","
+                  << "\"name\":\"" << name << "\","
+                  << "\"values\":[";
+
+            for (std::size_t i = 0; i < N; ++i) {
+                if (i > 0) {
+                    trace << ",";
+                }
+                trace << values[i];
+            }
+
+            trace << "],\"line\":" << line
+                  << ",\"changed_index\":" << changed_index
+                  << "}" << '\n';
+        }
+    }
+
     inline bool record_condition(bool result, int line, bool has_else) {
         std::ofstream trace(__TRACE_PATH__, std::ios::app);
 
@@ -75,6 +104,11 @@ namespace algoscope_runtime {
 def is_supported_int(type_name):
     normalized = " ".join(type_name.replace("const", "").split())
     return normalized in {"int", "signed int"}
+
+
+def is_supported_int_array(type_name):
+    normalized = " ".join(type_name.replace("const", "").split())
+    return re.fullmatch(r"(?:signed )?int\[\d+\]", normalized) is not None
 
 
 def is_simple_statement(source_bytes, start_offset):
@@ -121,6 +155,15 @@ def instrument_cpp_source(
         and is_supported_int(record.get("type", ""))
     }
 
+    supported_arrays = {
+        record["name"]: record
+        for record in records
+        if record.get("kind") == "variable"
+        and record.get("name")
+        and record.get("initialized")
+        and is_supported_int_array(record.get("type", ""))
+    }
+
     edits = {}
 
     def add_hook(position, hook):
@@ -129,6 +172,13 @@ def instrument_cpp_source(
     def add_variable_hook(position, name, line):
         hook = (
             f'\nalgoscope_runtime::emit_int("{name}", {name}, {line});\n'
+        )
+        add_hook(position, hook)
+
+    def add_array_hook(position, name, line, changed_index=-1):
+        hook = (
+            f'\nalgoscope_runtime::emit_int_array('
+            f'"{name}", {name}, {line}, {changed_index});\n'
         )
         add_hook(position, hook)
 
@@ -159,6 +209,20 @@ def instrument_cpp_source(
                 and variable_end <= end
             ):
                 add_variable_hook(
+                    end, name, statement.get("line", 0)
+                )
+
+        for name, variable in supported_arrays.items():
+            variable_start = variable.get("start_offset")
+            variable_end = variable.get("end_exclusive")
+
+            if (
+                variable_start is not None
+                and variable_end is not None
+                and start <= variable_start
+                and variable_end <= end
+            ):
+                add_array_hook(
                     end, name, statement.get("line", 0)
                 )
 
@@ -268,6 +332,11 @@ def instrument_cpp_source(
         "unary_update",
     }
 
+    array_accesses = [
+        record for record in records
+        if record.get("kind") == "array_access"
+    ]
+
     for record in records:
         if record.get("kind") not in update_kinds:
             continue
@@ -276,7 +345,7 @@ def instrument_cpp_source(
         start = record.get("start_offset")
         end = record.get("end_exclusive")
 
-        if name not in supported_variables or start is None or end is None:
+        if name is None or start is None or end is None:
             continue
 
         if not is_simple_statement(source_bytes, start):
@@ -284,7 +353,38 @@ def instrument_cpp_source(
 
         statement_end = find_statement_end(source_bytes, end)
 
-        if statement_end is not None:
+        if statement_end is None:
+            continue
+
+        if name in supported_arrays:
+            matching_accesses = [
+                access for access in array_accesses
+                if access.get("name") == name
+                and access.get("start_offset") == start
+                and access.get("index") is not None
+            ]
+
+            if not matching_accesses:
+                continue
+
+            index_expression = matching_accesses[0]["index"].strip()
+
+            # Avoid evaluating an index expression with side effects twice.
+            if not re.fullmatch(
+                r"(?:[A-Za-z_]\w*|\d+)",
+                index_expression,
+            ):
+                continue
+
+            add_array_hook(
+                statement_end,
+                name,
+                record.get("line", 0),
+                index_expression,
+            )
+            continue
+
+        if name in supported_variables:
             add_variable_hook(
                 statement_end, name, record.get("line", 0)
             )
