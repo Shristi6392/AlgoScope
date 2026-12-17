@@ -727,7 +727,7 @@ def instrument_cpp_source(
         # Capture linked-list changes made through next-pointer assignments.
         statement_source = source_bytes[start:statement_end]
 
-        if b"->next" in statement_source:
+        if re.search(rb"(?:->|\.)\s*next\b", statement_source):
             eligible_lists = [
                 (list_name, list_record)
                 for list_name, list_record in supported_linked_lists.items()
@@ -737,9 +737,37 @@ def instrument_cpp_source(
             ]
 
             if eligible_lists:
-                # The first declared pointer is treated as the list head.
+                # Prefer pointers initialized from an actual node address/allocation.
+                root_candidates = []
+
+                for list_name, list_record in eligible_lists:
+                    declaration = source_bytes[
+                        list_record["start_offset"]:
+                        list_record["end_exclusive"]
+                    ].decode("utf-8", errors="ignore")
+
+                    if re.search(r"=\\s*(?:&|new\\b)", declaration):
+                        root_candidates.append((list_name, list_record))
+
+                # Otherwise prefer a pointer explicitly reassigned in the program.
+                if not root_candidates:
+                    assigned_heads = {
+                        record.get("name")
+                        for record in records
+                        if record.get("kind") in update_kinds
+                        and record.get("name") in supported_linked_lists
+                    }
+                    root_candidates = [
+                        item for item in eligible_lists
+                        if item[0] in assigned_heads
+                    ]
+
+                # Last resort: use the most recently declared eligible pointer.
+                if not root_candidates:
+                    root_candidates = eligible_lists
+
                 head_name, _ = min(
-                    eligible_lists,
+                    root_candidates,
                     key=lambda item: item[1]["start_offset"],
                 )
                 add_linked_list_hook(
