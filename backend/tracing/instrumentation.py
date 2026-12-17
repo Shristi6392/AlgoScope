@@ -724,6 +724,31 @@ def instrument_cpp_source(
         if statement_end is None:
             continue
 
+        # Capture linked-list changes made through next-pointer assignments.
+        statement_source = source_bytes[start:statement_end]
+
+        if b"->next" in statement_source:
+            eligible_lists = [
+                (list_name, list_record)
+                for list_name, list_record in supported_linked_lists.items()
+                if list_record.get("start_offset") is not None
+                and list_record["start_offset"] < start
+                and list_name != name
+            ]
+
+            if eligible_lists:
+                # The first declared pointer is treated as the list head.
+                head_name, _ = min(
+                    eligible_lists,
+                    key=lambda item: item[1]["start_offset"],
+                )
+                add_linked_list_hook(
+                    statement_end,
+                    head_name,
+                    record.get("line", 0),
+                    "update",
+                )
+
         if name in supported_arrays:
             matching_accesses = [
                 access for access in array_accesses
