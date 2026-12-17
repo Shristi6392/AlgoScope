@@ -279,6 +279,50 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                 )
             )
 
+        elif event_type == "queue_update":
+            name = event_data.get("name")
+            values = event_data.get("values")
+            operation = event_data.get("operation")
+
+            if (
+                not isinstance(name, str)
+                or not name.isidentifier()
+                or not isinstance(values, list)
+                or not all(
+                    isinstance(value, int) and not isinstance(value, bool)
+                    for value in values
+                )
+                or operation not in ("initialize", "push", "pop")
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid queue update event.",
+                )
+
+            current_variables[name] = VariableState(
+                value=copy.deepcopy(values),
+                initialized=True,
+                type="queue<int>",
+            )
+
+            descriptions = {
+                "initialize": f"{name} initialized: {values}",
+                "push": f"{name}: enqueue → {values}",
+                "pop": f"{name}: dequeue → {values}",
+            }
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="queue_update",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=descriptions[operation],
+                )
+            )
+
         elif event_type == "branch":
             branch = event_data.get("branch")
             result = event_data.get("result")

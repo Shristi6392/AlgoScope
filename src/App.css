@@ -1085,3 +1085,46 @@ button {
     transform: translateY(0) scale(1);
   }
 }
+
+
+/* Horizontal Queue Visualization */
+.queue-cells {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 18px;
+  padding: 34px 18px;
+  min-height: 110px;
+}
+
+.queue-cell {
+  width: 68px;
+  height: 58px;
+  border-radius: 9px;
+  animation: queueEnqueue 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.queue-end-label {
+  position: absolute;
+  top: -23px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #00d9ff;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  white-space: nowrap;
+  text-shadow: 0 0 10px #00d9ff65;
+}
+
+@keyframes queueEnqueue {
+  from {
+    opacity: 0;
+    transform: translateX(18px) scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}

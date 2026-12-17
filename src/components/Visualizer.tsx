@@ -341,6 +341,7 @@ function Visualizer() {
 
           {arrayEntries.map(([name, variable]) => {
             const isStack = variable.type === 'stack<int>'
+            const isQueue = variable.type === 'queue<int>'
             const isVector = variable.type === 'vector<int>'
             const values = variable.value as unknown[]
 
@@ -350,36 +351,56 @@ function Visualizer() {
                   <h3>
                     {isStack
                       ? 'Stack Visualization'
-                      : isVector
-                        ? 'Vector Visualization'
-                        : 'Array Visualization'}
+                      : isQueue
+                        ? 'Queue Visualization'
+                        : isVector
+                          ? 'Vector Visualization'
+                          : 'Array Visualization'}
                   </h3>
                   <span>
                     {isStack
                       ? `${name} (stack)`
-                      : isVector
-                        ? `${name} (vector)`
-                        : `${name}[]`}
+                      : isQueue
+                        ? `${name} (queue)`
+                        : isVector
+                          ? `${name} (vector)`
+                          : `${name}[]`}
                   </span>
                 </div>
 
-                <div className={`array-cells ${isStack ? 'stack-cells' : ''}`}>
-                  {values.length === 0 && isStack ? (
-                    <div className="stack-empty">Stack is empty</div>
+                <div className={`array-cells ${
+                  isStack ? 'stack-cells' : isQueue ? 'queue-cells' : ''
+                }`}>
+                  {values.length === 0 && (isStack || isQueue) ? (
+                    <div className="stack-empty">
+                      {isQueue ? 'Queue is empty' : 'Stack is empty'}
+                    </div>
                   ) : (
                     values.map((value, index) => (
                       <div
                         key={index}
-                        className={`array-cell ${isStack ? 'stack-cell' : ''} ${
+                        className={`array-cell ${
+                          isStack ? 'stack-cell' : isQueue ? 'queue-cell' : ''
+                        } ${
                           isStack && index === 0 && activeStep?.event === 'stack_update'
                             ? 'selected'
-                            : !isStack && activeStep?.changed_index === index
+                            : isQueue && (
+                                (index === 0 || index === values.length - 1) &&
+                                activeStep?.event === 'queue_update'
+                              )
                               ? 'selected'
-                              : ''
+                              : !isStack && !isQueue &&
+                                  activeStep?.changed_index === index
+                                ? 'selected'
+                                : ''
                         }`}
                       >
                         {isStack && index === 0 ? (
                           <span className="stack-top-label">TOP</span>
+                        ) : isQueue && index === 0 ? (
+                          <span className="queue-end-label">FRONT</span>
+                        ) : isQueue && index === values.length - 1 ? (
+                          <span className="queue-end-label">REAR</span>
                         ) : (
                           <span className="array-index">{index}</span>
                         )}
@@ -394,14 +415,18 @@ function Visualizer() {
                     ? activeStep?.event === 'stack_update'
                       ? activeStep.description
                       : 'Current stack state (top to bottom)'
-                    : isVector
-                      ? activeStep?.event === 'vector_update'
+                    : isQueue
+                      ? activeStep?.event === 'queue_update'
                         ? activeStep.description
-                        : 'Current vector state'
-                      : activeStep?.changed_index !== null &&
-                          activeStep?.changed_index !== undefined
-                        ? `Changed index: ${activeStep.changed_index}`
-                        : 'Array initialized'}
+                        : 'Queue order: FRONT → REAR'
+                      : isVector
+                        ? activeStep?.event === 'vector_update'
+                          ? activeStep.description
+                          : 'Current vector state'
+                        : activeStep?.changed_index !== null &&
+                            activeStep?.changed_index !== undefined
+                          ? `Changed index: ${activeStep.changed_index}`
+                          : 'Array initialized'}
                 </p>
               </div>
             )
