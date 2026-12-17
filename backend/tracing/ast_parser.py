@@ -399,6 +399,58 @@ def parse_cpp_ast(cpp_file):
                 **source_range,
             })
 
+        elif kind in (
+            "CXXTryStmt", "CXXCatchStmt", "CXXThrowExpr"
+        ) and is_user_source(node):
+
+            if kind == "CXXTryStmt":
+                declarations.append({
+                    "kind": "try_block",
+                    **location,
+                    **source_range,
+                })
+
+            elif kind == "CXXCatchStmt":
+                exception_variable = next(
+                    (
+                        child for child in node.get("inner", [])
+                        if isinstance(child, dict)
+                        and child.get("kind") == "VarDecl"
+                    ),
+                    None,
+                )
+
+                declarations.append({
+                    "kind": "catch_handler",
+                    "exception_name": (
+                        exception_variable.get("name")
+                        if exception_variable else None
+                    ),
+                    "exception_type": (
+                        exception_variable.get("type", {}).get("qualType")
+                        if exception_variable else None
+                    ),
+                    **location,
+                    **source_range,
+                })
+
+            elif kind == "CXXThrowExpr":
+                start = source_range["start_offset"]
+                end = source_range["end_exclusive"]
+
+                throw_expression = None
+                if start is not None and end is not None:
+                    throw_expression = source_bytes[start:end].decode(
+                        "utf-8", errors="replace"
+                    )
+
+                declarations.append({
+                    "kind": "throw_expression",
+                    "expression": throw_expression,
+                    **location,
+                    **source_range,
+                })
+
         for child in node.get("inner", []):
             walk(child)
 
