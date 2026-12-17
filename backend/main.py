@@ -1,15 +1,20 @@
-
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
 import subprocess
 import tempfile
 from pathlib import Path
+
+from backend.tracing.instrumentation import instrument_cpp_source
+from backend.tracing.parser import parse_runtime_events
+
 
 class CodeRequest(BaseModel):
     code: str = Field(min_length=1, max_length=50000)
     input: str = ""
     language: str = "cpp"
+
 
 app = FastAPI(
     title="AlgoScope Execution Engine",
@@ -25,6 +30,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 @app.get("/")
 def home():
     return {
@@ -32,25 +38,29 @@ def home():
         "status": "ready"
     }
 
+
 @app.get("/health")
 def health():
     return {"status": "healthy"}
 
-@app.post("/code/prepare")
-def prepare_code(request: CodeRequest):
+
+def validate_request(request: CodeRequest):
     if request.language.lower() != "cpp":
-        from fastapi import HTTPException
         raise HTTPException(
             status_code=400,
             detail="Currently only C++ is supported."
         )
 
     if not request.code.strip():
-        from fastapi import HTTPException
         raise HTTPException(
             status_code=400,
             detail="Code cannot be empty."
         )
+
+
+@app.post("/code/prepare")
+def prepare_code(request: CodeRequest):
+    validate_request(request)
 
     return {
         "status": "accepted",
@@ -60,141 +70,162 @@ def prepare_code(request: CodeRequest):
     }
 
 
+def run_docker(source_code, user_input="", compile_only=False):
+    with tempfile.TemporaryDirectory(prefix="algoscope_") as temp_dir:
+        with tempfile.TemporaryDirectory(prefix="algoscope_trace_") as trace_dir:
+
+            source_file = Path(temp_dir) / "main.cpp"
+            trace_file = Path(trace_dir) / "algoscope_trace.jsonl"
+
+            source_file.write_text(source_code, encoding="utf-8")
+            source_file.chmod(0o644)
+
+            Path(temp_dir).chmod(0o755)
+
+            # The container runs as UID 10001, so it needs
+            # write access only to this isolated trace directory.
+            Path(trace_dir).chmod(0o777)
+
+            if compile_only:
+                container_script = (
+                    "g++ -std=c++17 /workspace/main.cpp "
+                    "-o /tmp/main 2>&1 || exit 20; "
+                    "echo 'Compilation successful.'"
+                )
+            else:
+                container_script = (
+                    "g++ -std=c++17 /workspace/main.cpp "
+                    "-o /tmp/main 2>&1 || exit 20; "
+                    "timeout 3s /tmp/main"
+                )
+
+            command = [
+                "docker", "run", "--rm", "-i",
+                "--network", "none",
+                "--memory=256m",
+                "--memory-swap=256m",
+                "--cpus=0.5",
+                "--pids-limit=64",
+                "--read-only",
+                "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=64m",
+                "--security-opt", "no-new-privileges",
+                "--cap-drop", "ALL",
+                "--user", "10001:10001",
+                "-v", f"{temp_dir}:/workspace:ro",
+                "-v", f"{trace_dir}:/trace:rw",
+                "algoscope-cpp-runner",
+                "sh", "-c",
+                container_script
+            ]
+
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                input=user_input,
+                timeout=25
+            )
+
+            trace_output = ""
+
+            if trace_file.exists():
+                trace_output = trace_file.read_text(
+                    encoding="utf-8",
+                    errors="replace"
+                )
+
+            return result, trace_output
+
+
 @app.post("/code/run")
 def run_code(request: CodeRequest):
-    from fastapi import HTTPException
-
-    if request.language.lower() != "cpp":
-        raise HTTPException(
-            status_code=400,
-            detail="Currently only C++ is supported."
-        )
-
-    if not request.code.strip():
-        raise HTTPException(
-            status_code=400,
-            detail="Code cannot be empty."
-        )
+    validate_request(request)
 
     try:
-        result = execute_cpp(request.code, request.input)
-
-        return result
-
-    except subprocess.TimeoutExpired:
-        return {
-            "status": "time_limit_exceeded",
-            "output": "",
-            "error": "Execution exceeded the time limit."
-        }
-
-       
-def compile_cpp(code: str):
-    with tempfile.TemporaryDirectory() as temp_dir:
-        source_file = Path(temp_dir) / "main.cpp"
-        executable = Path(temp_dir) / "main"
-
-        source_file.write_text(code)
-
-        result = subprocess.run(
-            [
-                "/usr/bin/g++",
-                str(source_file),
-                "-std=c++17",
-                "-o",
-                str(executable)
-            ],
-            capture_output=True,
-            text=True,
-            timeout=10
+        instrumented_code = instrument_cpp_source(
+            request.code,
+            trace_path="/trace/algoscope_trace.jsonl"
         )
 
-        if result.returncode != 0:
-            return {
-                "success": False,
-                "error": result.stderr
-            }
-
-        return {
-            "success": True,
-            "binary": executable.read_bytes()
-        }
-@app.post("/code/compile")
-
-def execute_cpp(code: str, user_input: str = ""):
-    with tempfile.TemporaryDirectory(prefix="algoscope_") as temp_dir:
-        source_file = Path(temp_dir) / "main.cpp"
-        source_file.write_text(code)
-        source_file.chmod(0o644)
-        Path(temp_dir).chmod(0o755)
-
-        command = [
-            "docker", "run", "--rm", "-i",
-            "--network", "none",
-            "--memory=256m",
-            "--memory-swap=256m",
-            "--cpus=0.5",
-            "--pids-limit=64",
-            "--read-only",
-            "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=64m",
-            "--security-opt", "no-new-privileges",
-            "--cap-drop", "ALL",
-            "--user", "10001:10001",
-            "-v", f"{temp_dir}:/workspace:ro",
-            "algoscope-cpp-runner",
-            "sh", "-c",
-            "g++ -std=c++17 /workspace/main.cpp -o /tmp/main 2>&1 || exit 20; timeout 3s /tmp/main"
-        ]
-
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            input=user_input,
-            timeout=25
+        result, trace_output = run_docker(
+            instrumented_code,
+            request.input
         )
+
+        execution_trace = parse_runtime_events(trace_output)
 
         if result.returncode == 20:
             return {
                 "status": "compilation_failed",
-                "output": result.stdout + result.stderr
+                "output": result.stdout + result.stderr,
+                "execution_trace": execution_trace.to_dict()
             }
 
         if result.returncode == 124:
             return {
                 "status": "time_limit_exceeded",
-                "output": result.stdout
+                "output": result.stdout,
+                "error": "Execution exceeded the time limit.",
+                "execution_trace": execution_trace.to_dict()
             }
 
         return {
-            "status": "completed" if result.returncode == 0 else "runtime_error",
+            "status": (
+                "completed" if result.returncode == 0
+                else "runtime_error"
+            ),
             "output": result.stdout,
             "error": result.stderr,
-            "exit_code": result.returncode
+            "exit_code": result.returncode,
+            "execution_trace": execution_trace.to_dict()
         }
 
-def compile_code(request: CodeRequest):
-    from fastapi import HTTPException
+    except subprocess.TimeoutExpired:
+        return {
+            "status": "time_limit_exceeded",
+            "output": "",
+            "error": "Execution exceeded the time limit.",
+            "execution_trace": {
+                "status": "error",
+                "total_steps": 0,
+                "steps": [],
+                "error": "Execution timed out."
+            }
+        }
 
-    if request.language.lower() != "cpp":
-        raise HTTPException(
-            status_code=400,
-            detail="Currently only C++ is supported."
-        )
+    except Exception as error:
+        return {
+            "status": "instrumentation_failed",
+            "output": "",
+            "error": str(error),
+            "execution_trace": {
+                "status": "error",
+                "total_steps": 0,
+                "steps": [],
+                "error": "Runtime instrumentation could not be completed."
+            }
+        }
+
+
+@app.post("/code/compile")
+def compile_code(request: CodeRequest):
+    validate_request(request)
 
     try:
-        result = compile_cpp(request.code)
+        result, _ = run_docker(
+            request.code,
+            compile_only=True
+        )
 
-        if not result["success"]:
+        if result.returncode == 20:
             return {
                 "status": "compilation_failed",
-                "error": result["error"]
+                "error": result.stdout + result.stderr
             }
 
         return {
             "status": "compiled",
-            "message": "C++ code compiled successfully!",
-            "binary_size": len(result["binary"])
+            "message": "C++ code compiled successfully!"
         }
 
     except subprocess.TimeoutExpired:
