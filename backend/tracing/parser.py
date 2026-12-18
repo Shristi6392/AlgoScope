@@ -75,6 +75,31 @@ def copy_variables(variables):
 def parse_runtime_events(output: str) -> ExecutionTrace:
     steps = []
     current_variables = {}
+    call_stack = []
+
+    def stack_snapshot():
+        return copy.deepcopy(call_stack)
+
+    def active_function():
+        return call_stack[-1]["function"] if call_stack else "main"
+
+    def append_frame_step(
+        event, line, description, frame_id=None,
+        popped_frame=None, function_name=None
+    ):
+        steps.append(
+            ExecutionStep(
+                step_index=len(steps) + 1,
+                line=line,
+                event=event,
+                variables=copy_variables(current_variables),
+                function=function_name or active_function(),
+                description=description,
+                call_stack=stack_snapshot(),
+                frame_id=frame_id,
+                popped_frame=copy.deepcopy(popped_frame),
+            )
+        )
 
     for raw_line in output.splitlines():
         raw_line = raw_line.strip()
@@ -108,7 +133,106 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                 error="Invalid runtime event line.",
             )
 
-        if event_type == "variable_update":
+        if event_type == "function_enter":
+            frame_id = event_data.get("frame_id")
+            function_name = event_data.get("function")
+            args = event_data.get("args")
+
+            if (
+                not isinstance(frame_id, int)
+                or isinstance(frame_id, bool)
+                or frame_id <= 0
+                or not isinstance(function_name, str)
+                or not function_name.isidentifier()
+                or not isinstance(args, dict)
+                or any(
+                    not isinstance(name, str)
+                    or not name.isidentifier()
+                    or isinstance(value, bool)
+                    or not isinstance(value, int)
+                    for name, value in args.items()
+                )
+                or any(frame["frame_id"] == frame_id for frame in call_stack)
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid function entry event.",
+                )
+
+            frame = {
+                "frame_id": frame_id,
+                "function": function_name,
+                "args": copy.deepcopy(args),
+                "locals": {},
+                "return_value": None,
+            }
+
+            call_stack.append(frame)
+
+            append_frame_step(
+                "function_enter",
+                line,
+                f"Entered {function_name} (frame {frame_id})",
+                frame_id=frame_id,
+            )
+
+        elif event_type == "return_value":
+            frame_id = event_data.get("frame_id")
+            value = event_data.get("value")
+
+            if (
+                not call_stack
+                or not isinstance(frame_id, int)
+                or isinstance(frame_id, bool)
+                or frame_id != call_stack[-1]["frame_id"]
+                or isinstance(value, bool)
+                or not isinstance(value, int)
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid function return event.",
+                )
+
+            call_stack[-1]["return_value"] = value
+
+            append_frame_step(
+                "return_value",
+                line,
+                f"{call_stack[-1]['function']} returned {value}",
+                frame_id=frame_id,
+            )
+
+        elif event_type == "function_exit":
+            frame_id = event_data.get("frame_id")
+            function_name = event_data.get("function")
+
+            if (
+                not call_stack
+                or not isinstance(frame_id, int)
+                or isinstance(frame_id, bool)
+                or frame_id != call_stack[-1]["frame_id"]
+                or function_name != call_stack[-1]["function"]
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid function exit event.",
+                )
+
+            popped_frame = call_stack.pop()
+
+            append_frame_step(
+                "function_exit",
+                line,
+                f"Exited {function_name} (frame {frame_id})",
+                frame_id=frame_id,
+                popped_frame=popped_frame,
+                function_name=popped_frame["function"],
+            )
+
+        elif event_type == "variable_update":
             name = event_data.get("name")
             value = event_data.get("value")
             variable_type = event_data.get("type", "unknown")
@@ -132,14 +256,39 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                 type=variable_type,
             )
 
+            event_frame_id = event_data.get("frame_id")
+
+            if event_frame_id is not None:
+                if (
+                    not isinstance(event_frame_id, int)
+                    or isinstance(event_frame_id, bool)
+                    or not call_stack
+                    or event_frame_id != call_stack[-1]["frame_id"]
+                ):
+                    return ExecutionTrace(
+                        status="error",
+                        steps=steps,
+                        error="Invalid variable update frame.",
+                    )
+
+                call_stack[-1]["locals"][name] = {
+                    "value": copy.deepcopy(value),
+                    "type": variable_type,
+                }
+
             steps.append(
                 ExecutionStep(
                     step_index=len(steps) + 1,
                     line=line,
                     event="variable_update",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
                     description=f"{name} updated to {value}",
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                 )
             )
 
@@ -179,7 +328,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="array_update",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=(
                         f"{name} initialized: {values}"
                         if changed_index == -1
@@ -265,7 +419,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="matrix_update",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=(
                         f"{name} initialized ({rows} x {cols})"
                         if is_initialization
@@ -322,7 +481,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="vector_update",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=descriptions[operation],
                 )
             )
@@ -386,7 +550,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="graph_update",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=description,
                 )
             )
@@ -430,7 +599,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="stack_update",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=descriptions[operation],
                 )
             )
@@ -474,7 +648,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="queue_update",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=descriptions[operation],
                 )
             )
@@ -535,7 +714,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="priority_queue_update",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=descriptions[operation],
                 )
             )
@@ -597,7 +781,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="map_update",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=descriptions[operation],
                 )
             )
@@ -644,7 +833,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="set_update",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=descriptions[operation],
                 )
             )
@@ -736,7 +930,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="linked_list_update",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=description,
                 )
             )
@@ -824,7 +1023,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="tree_update",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=description,
                 )
             )
@@ -860,7 +1064,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="branch",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=description,
                     branch=branch,
                     result=result,
@@ -897,7 +1106,12 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                     line=line,
                     event="loop_condition",
                     variables=copy_variables(current_variables),
-                    function="main",
+                    function=active_function(),
+                    call_stack=stack_snapshot(),
+                    frame_id=(
+                        call_stack[-1]["frame_id"]
+                        if call_stack else None
+                    ),
                     description=(
                         f"{loop_type} loop check {iteration}: {outcome}"
                     ),

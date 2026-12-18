@@ -755,6 +755,37 @@ def parse_cpp_ast(cpp_file):
                 **source_range,
             })
 
+        elif kind == "ReturnStmt":
+            children = [
+                child for child in node.get("inner", [])
+                if isinstance(child, dict)
+            ]
+
+            expression = None
+            expression_range = None
+
+            if children:
+                expression_range = get_source_range(children[0])
+                start = expression_range["start_offset"]
+                end = expression_range["end_exclusive"]
+
+                if start is not None and end is not None:
+                    expression = source_bytes[start:end].decode(
+                        "utf-8", errors="replace"
+                    )
+
+            declarations.append({
+                "kind": "return_statement",
+                "expression": expression,
+                "has_value": bool(children),
+                **location,
+                **source_range,
+                **({
+                    f"expression_{key}": value
+                    for key, value in expression_range.items()
+                } if expression_range else {}),
+            })
+
         elif kind == "IfStmt":
             children = [
                 child for child in node.get("inner", [])
@@ -943,10 +974,33 @@ def parse_cpp_ast(cpp_file):
     functions = find_user_functions(ast)
 
     for function in functions:
+        body = next(
+            (
+                child for child in function.get("inner", [])
+                if isinstance(child, dict)
+                and child.get("kind") == "CompoundStmt"
+            ),
+            None,
+        )
+
+        body_range = get_source_range(body) if body else {}
+        parameters = [
+            {
+                "name": child.get("name"),
+                "type": child.get("type", {}).get("qualType", ""),
+            }
+            for child in function.get("inner", [])
+            if isinstance(child, dict)
+            and child.get("kind") == "ParmVarDecl"
+        ]
+
         declarations.append({
             "kind": "function",
             "name": function.get("name"),
             "return_type": function.get("type", {}).get("qualType"),
+            "parameters": parameters,
+            "body_start_offset": body_range.get("start_offset"),
+            "body_end_exclusive": body_range.get("end_exclusive"),
             **get_location(function),
             **get_source_range(function),
         })

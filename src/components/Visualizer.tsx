@@ -33,6 +33,14 @@ type VariableState = {
   type: string
 }
 
+type CallStackFrame = {
+  frame_id: number
+  function: string
+  args: Record<string, number>
+  locals: Record<string, { value: unknown; type: string }>
+  return_value: number | null
+}
+
 type ExecutionStep = {
   step_index: number
   line: number
@@ -48,6 +56,9 @@ type ExecutionStep = {
   changed_row: number | null
   changed_col: number | null
   variables: Record<string, VariableState>
+  frame_id?: number | null
+  call_stack?: CallStackFrame[]
+  popped_frame?: CallStackFrame | null
 }
 
 type ExecutionTrace = {
@@ -149,6 +160,11 @@ function Visualizer() {
 
   const steps = executionTrace?.steps ?? []
   const activeStep = steps[currentStep] ?? null
+
+  const callStack = activeStep?.call_stack ?? []
+  const activeFrame = callStack.length > 0
+    ? callStack[callStack.length - 1]
+    : null
 
   const variables = activeStep?.variables ?? {}
 
@@ -400,6 +416,130 @@ function Visualizer() {
                 No runtime events were captured for this program.
               </p>
             )}
+          </div>
+
+          <div className="call-stack-visualizer">
+            <div className="array-heading">
+              <h3>
+                <span className="call-stack-heading-icon">▤</span>
+                Call Stack
+              </h3>
+              <span>
+                {callStack.length} ACTIVE FRAME{callStack.length === 1 ? '' : 'S'}
+              </span>
+            </div>
+
+            <div className="call-stack-content">
+              <div className="call-stack-list">
+                {callStack.length > 0 ? (
+                  [...callStack].reverse().map((frame, index) => {
+                    const isActive = frame.frame_id === activeFrame?.frame_id
+                    const args = Object.entries(frame.args ?? {})
+                    const locals = Object.entries(frame.locals ?? {})
+
+                    return (
+                      <div
+                        key={frame.frame_id}
+                        className={`call-stack-frame ${
+                          isActive ? 'call-frame-active' : ''
+                        }`}
+                      >
+                        <div className="call-frame-header">
+                          <div className="call-frame-function">
+                            <span className="call-frame-symbol">ƒ</span>
+                            <strong>{frame.function}()</strong>
+                            {isActive && (
+                              <span className="call-frame-active-label">
+                                ACTIVE
+                              </span>
+                            )}
+                          </div>
+                          <span className="call-frame-id">
+                            #{frame.frame_id}
+                          </span>
+                        </div>
+
+                        <div className="call-frame-details">
+                          <div className="call-frame-section">
+                            <span className="call-frame-label">ARGUMENTS</span>
+                            {args.length > 0 ? (
+                              <div className="call-frame-values">
+                                {args.map(([name, value]) => (
+                                  <span className="call-frame-value" key={name}>
+                                    <span>{name}</span>
+                                    <strong>{formatValue(value)}</strong>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="call-frame-muted">No arguments</span>
+                            )}
+                          </div>
+
+                          <div className="call-frame-section">
+                            <span className="call-frame-label">LOCAL VARIABLES</span>
+                            {locals.length > 0 ? (
+                              <div className="call-frame-values">
+                                {locals.map(([name, variable]) => (
+                                  <span className="call-frame-value" key={name}>
+                                    <span>
+                                      {name}
+                                      <small>{variable.type}</small>
+                                    </span>
+                                    <strong>{formatValue(variable.value)}</strong>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="call-frame-muted">No local variables yet</span>
+                            )}
+                          </div>
+                        </div>
+
+                        {frame.return_value !== null &&
+                          frame.return_value !== undefined && (
+                            <div className="call-frame-return">
+                              <span>RETURN VALUE</span>
+                              <strong>{formatValue(frame.return_value)}</strong>
+                            </div>
+                          )}
+                      </div>
+                    )
+                  })
+                ) : (
+                  <div className="call-stack-empty">
+                    <span className="call-stack-empty-icon">↳</span>
+                    <strong>No active function frames</strong>
+                    <p>Run a program with function calls to visualize its call stack.</p>
+                  </div>
+                )}
+              </div>
+
+              {activeStep?.event === 'function_exit' &&
+                activeStep.popped_frame && (
+                  <div className="call-stack-returned">
+                    <div className="call-stack-returned-heading">
+                      <span>↗</span>
+                      JUST RETURNED
+                    </div>
+                    <div className="call-stack-returned-body">
+                      <strong>{activeStep.popped_frame.function}()</strong>
+                      <span>
+                        Frame #{activeStep.popped_frame.frame_id} completed
+                      </span>
+                    </div>
+                  </div>
+                )}
+            </div>
+
+            <div className="call-stack-footer">
+              <span>
+                {activeFrame
+                  ? `Currently executing: ${activeFrame.function}()`
+                  : 'Call stack is empty'}
+              </span>
+              <span>FRAME DEPTH · {callStack.length}</span>
+            </div>
           </div>
 
           {arrayEntries.map(([name, variable]) => {

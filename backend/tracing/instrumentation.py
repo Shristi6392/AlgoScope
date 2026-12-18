@@ -18,6 +18,8 @@ def build_runtime_header(trace_path):
 #include <set>
 #include <string>
 #include <vector>
+#include <utility>
+#include <initializer_list>
 
 namespace algoscope_runtime {
     inline bool record_loop_condition(
@@ -45,6 +47,21 @@ namespace algoscope_runtime {
         return result;
     }
 
+    inline std::vector<int>& active_frames() {
+        static thread_local std::vector<int> frames;
+        return frames;
+    }
+
+    inline int& next_frame_id() {
+        static thread_local int next_id = 0;
+        return next_id;
+    }
+
+    inline int current_frame_id() {
+        const auto& frames = active_frames();
+        return frames.empty() ? 0 : frames.back();
+    }
+
     inline void emit_int(const char* name, long long value, int line) {
         std::ofstream trace(__TRACE_PATH__, std::ios::app);
 
@@ -53,6 +70,7 @@ namespace algoscope_runtime {
                   << "\"name\":\"" << name << "\","
                   << "\"value\":" << value << ","
                   << "\"line\":" << line << ","
+                  << "\"frame_id\":" << current_frame_id() << ","
                   << "\"type\":\"int\"}"
                   << '\n';
         }
@@ -86,6 +104,80 @@ namespace algoscope_runtime {
         }
 
         trace << '"';
+    }
+
+    class FrameGuard {
+    public:
+        FrameGuard(
+            const char* function,
+            int line,
+            std::initializer_list<std::pair<const char*, long long>> args = {}
+        )
+            : id_(++next_frame_id()),
+              function_(function),
+              line_(line) {
+
+            active_frames().push_back(id_);
+
+            std::ofstream trace(__TRACE_PATH__, std::ios::app);
+            if (!trace) return;
+
+            trace << "{\"event\":\"function_enter\","
+                  << "\"frame_id\":" << id_
+                  << ",\"function\":";
+            write_json_string(trace, function_);
+
+            trace << ",\"args\":{";
+
+            bool first = true;
+            for (const auto& arg : args) {
+                if (!first) trace << ",";
+                first = false;
+                write_json_string(trace, arg.first);
+                trace << ":" << arg.second;
+            }
+
+            trace << "},\"line\":" << line_ << "}\n";
+        }
+
+        FrameGuard(const FrameGuard&) = delete;
+        FrameGuard& operator=(const FrameGuard&) = delete;
+
+        ~FrameGuard() {
+            {
+                std::ofstream trace(__TRACE_PATH__, std::ios::app);
+                if (trace) {
+                    trace << "{\"event\":\"function_exit\","
+                          << "\"frame_id\":" << id_
+                          << ",\"function\":";
+                    write_json_string(trace, function_);
+                    trace << ",\"line\":" << line_ << "}\n";
+                }
+            }
+
+            auto& frames = active_frames();
+            if (!frames.empty() && frames.back() == id_) {
+                frames.pop_back();
+            }
+        }
+
+    private:
+        int id_;
+        std::string function_;
+        int line_;
+    };
+
+    inline int record_return(int value, int line) {
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+
+        if (trace) {
+            trace << "{\"event\":\"return_value\","
+                  << "\"frame_id\":" << current_frame_id()
+                  << ",\"value\":" << value
+                  << ",\"line\":" << line << "}\n";
+        }
+
+        return value;
     }
 
     inline void emit_string(
@@ -960,6 +1052,118 @@ def instrument_cpp_source(
             f'"{name}", {name}, {line}, "{operation}");\n'
         )
         add_hook(position, hook)
+
+
+    # Instrument supported user-defined integer functions.
+    function_records = [
+        record for record in records
+        if record.get("kind") == "function"
+    ]
+
+    supported_functions = []
+
+    for function in function_records:
+        return_type = " ".join(
+            function.get("return_type", "").split()
+        )
+        match = re.fullmatch(r"(?:signed\s+)?int\s*\((.*)\)", return_type)
+
+        if not match:
+            continue
+
+        parameters = function.get("parameters", [])
+
+        if any(
+            not is_supported_int(parameter.get("type", ""))
+            or not parameter.get("name")
+            or not re.fullmatch(r"[A-Za-z_]\w*", parameter["name"])
+            for parameter in parameters
+        ):
+            continue
+
+        body_start = function.get("body_start_offset")
+        body_end = function.get("body_end_exclusive")
+
+        if (
+            body_start is None
+            or body_end is None
+            or body_start >= len(source_bytes)
+            or source_bytes[body_start:body_start + 1] != b"{"
+        ):
+            continue
+
+        supported_functions.append(function)
+
+    for index, function in enumerate(supported_functions):
+        parameters = function.get("parameters", [])
+
+        arguments = ", ".join(
+            f'{{"{parameter["name"]}", '
+            f'static_cast<long long>({parameter["name"]})}}'
+            for parameter in parameters
+        )
+
+        guard_args = "{" + arguments + "}" if arguments else "{}"
+
+        function_name = function["name"]
+        line = function.get("line", 0)
+        body_start = function["body_start_offset"]
+
+        hook = (
+            f'\nalgoscope_runtime::FrameGuard '
+            f'algoscope_frame_guard_{index}('
+            f'"{function_name}", {line}, {guard_args});\n'
+        )
+
+        add_hook(body_start + 1, hook)
+
+    # Wrap return expressions only when their owning function is supported.
+    for record in records:
+        if record.get("kind") != "return_statement":
+            continue
+
+        if not record.get("has_value"):
+            continue
+
+        return_start = record.get("start_offset")
+        expression_start = record.get("expression_start_offset")
+        expression_end = record.get("expression_end_exclusive")
+
+        if (
+            return_start is None
+            or expression_start is None
+            or expression_end is None
+            or expression_start >= expression_end
+        ):
+            continue
+
+        owners = [
+            function for function in supported_functions
+            if function["body_start_offset"] < return_start
+            < function["body_end_exclusive"]
+        ]
+
+        if not owners:
+            continue
+
+        owner = min(
+            owners,
+            key=lambda item: (
+                item["body_end_exclusive"]
+                - item["body_start_offset"]
+            ),
+        )
+
+        line = record.get("line", 0)
+
+        add_hook(
+            expression_start,
+            "algoscope_runtime::record_return((",
+        )
+        add_hook(
+            expression_end,
+            f"), {line})",
+        )
 
     declaration_statements = [
         record for record in records

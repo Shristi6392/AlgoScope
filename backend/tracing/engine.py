@@ -25,6 +25,9 @@ class ExecutionStep:
     changed_index: int | None = None
     changed_row: int | None = None
     changed_col: int | None = None
+    call_stack: list[dict[str, Any]] = field(default_factory=list)
+    frame_id: int | None = None
+    popped_frame: dict[str, Any] | None = None
 
 
 @dataclass
@@ -53,6 +56,9 @@ class ExecutionTrace:
                     "changed_index": step.changed_index,
                     "changed_row": step.changed_row,
                     "changed_col": step.changed_col,
+                    "frame_id": step.frame_id,
+                    "call_stack": step.call_stack,
+                    "popped_frame": step.popped_frame,
                     "variables": {
                         name: {
                             "value": variable.value,
