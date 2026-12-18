@@ -296,6 +296,36 @@ namespace algoscope_runtime {
     }
 
 
+    inline void emit_int_graph(
+        const char* name,
+        const std::vector<std::vector<int>>& adjacency,
+        int line,
+        const char* operation
+    ) {
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+        if (!trace) return;
+
+        trace << "{\"event\":\"graph_update\",\"name\":";
+        write_json_string(trace, name);
+        trace << ",\"vertices\":" << adjacency.size()
+              << ",\"adjacency\":[";
+
+        for (std::size_t vertex = 0; vertex < adjacency.size(); ++vertex) {
+            if (vertex > 0) trace << ",";
+            trace << "[";
+            for (std::size_t edge = 0; edge < adjacency[vertex].size(); ++edge) {
+                if (edge > 0) trace << ",";
+                trace << adjacency[vertex][edge];
+            }
+            trace << "]";
+        }
+
+        trace << "],\"line\":" << line << ",\"operation\":";
+        write_json_string(trace, operation);
+        trace << "}\n";
+    }
+
+
     inline void emit_int_map(
         const char* name,
         const std::map<int, int>& values,
@@ -563,6 +593,14 @@ def is_supported_int_vector(type_name):
     ) is not None
 
 
+def is_supported_int_graph(type_name):
+    normalized = " ".join(type_name.split())
+    return re.fullmatch(
+        r"(?:std::)?vector\s*<\s*(?:std::)?vector\s*<\s*int\s*>\s*>",
+        normalized,
+    ) is not None
+
+
 def is_supported_int_stack(type_name):
     normalized = " ".join(type_name.split())
     return re.fullmatch(
@@ -683,6 +721,15 @@ def instrument_cpp_source(
         and record.get("name")
         and record.get("initialized")
         and is_supported_int_vector(record.get("type", ""))
+    }
+
+    supported_graphs = {
+        record["name"]: record
+        for record in records
+        if record.get("kind") == "variable"
+        and record.get("name")
+        and record.get("initialized")
+        and is_supported_int_graph(record.get("type", ""))
     }
 
     supported_stacks = {
@@ -858,6 +905,13 @@ def instrument_cpp_source(
         )
         add_hook(position, hook)
 
+    def add_graph_hook(position, name, line, operation):
+        hook = (
+            f'\nalgoscope_runtime::emit_int_graph('
+            f'"{name}", {name}, {line}, "{operation}");\n'
+        )
+        add_hook(position, hook)
+
     def add_stack_hook(position, name, line, operation):
         hook = (
             f'\nalgoscope_runtime::emit_int_stack('
@@ -975,6 +1029,19 @@ def instrument_cpp_source(
                 and variable_end <= end
             ):
                 add_vector_hook(
+                    end, name, statement.get("line", 0), "initialize"
+                )
+
+        for name, variable in supported_graphs.items():
+            variable_start = variable.get("start_offset")
+            variable_end = variable.get("end_exclusive")
+            if (
+                variable_start is not None
+                and variable_end is not None
+                and start <= variable_start
+                and variable_end <= end
+            ):
+                add_graph_hook(
                     end, name, statement.get("line", 0), "initialize"
                 )
 
@@ -1538,6 +1605,34 @@ def instrument_cpp_source(
             name,
             record.get("line", 0),
             operation,
+        )
+
+    # Capture graph adjacency changes after nested-vector push_back calls.
+    for record in records:
+        if record.get("kind") != "container_operation":
+            continue
+
+        if record.get("name") != "push_back":
+            continue
+
+        name = record.get("container_variable")
+        if not name or name not in supported_graphs:
+            continue
+
+        start = record.get("start_offset")
+        end = record.get("end_exclusive")
+        if start is None or end is None:
+            continue
+
+        if not is_simple_statement(source_bytes, start):
+            continue
+
+        statement_end = find_statement_end(source_bytes, end)
+        if statement_end is None:
+            continue
+
+        add_graph_hook(
+            statement_end, name, record.get("line", 0), "add_edge"
         )
 
     # Capture vector contents after push_back and pop_back operations.

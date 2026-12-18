@@ -327,6 +327,70 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                 )
             )
 
+        elif event_type == "graph_update":
+            name = event_data.get("name")
+            vertices = event_data.get("vertices")
+            adjacency = event_data.get("adjacency")
+            operation = event_data.get("operation")
+
+            valid_adjacency = (
+                isinstance(adjacency, list)
+                and isinstance(vertices, int)
+                and not isinstance(vertices, bool)
+                and vertices >= 0
+                and len(adjacency) == vertices
+                and all(
+                    isinstance(neighbors, list)
+                    and all(
+                        isinstance(neighbor, int)
+                        and not isinstance(neighbor, bool)
+                        and 0 <= neighbor < vertices
+                        for neighbor in neighbors
+                    )
+                    for neighbors in adjacency
+                )
+            )
+
+            if (
+                not isinstance(name, str)
+                or not name.isidentifier()
+                or not valid_adjacency
+                or operation not in ("initialize", "add_edge")
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid graph update event.",
+                )
+
+            graph_snapshot = {
+                "vertices": vertices,
+                "adjacency": copy.deepcopy(adjacency),
+            }
+
+            current_variables[name] = VariableState(
+                value=graph_snapshot,
+                initialized=True,
+                type="graph<int>",
+            )
+
+            description = (
+                f"{name} initialized with {vertices} vertices"
+                if operation == "initialize"
+                else f"{name}: edge added"
+            )
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="graph_update",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=description,
+                )
+            )
+
         elif event_type == "stack_update":
             name = event_data.get("name")
             values = event_data.get("values")

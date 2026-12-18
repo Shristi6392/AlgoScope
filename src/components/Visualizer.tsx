@@ -162,6 +162,10 @@ function Visualizer() {
     variable.type === 'binary_tree<int>'
   )
 
+  const graphEntries = variableEntries.filter(([, variable]) =>
+    variable.type === 'graph<int>'
+  )
+
   const arrayEntries = variableEntries.filter(([, variable]) =>
     Array.isArray(variable.value)
   )
@@ -169,7 +173,8 @@ function Visualizer() {
   const scalarEntries = variableEntries.filter(([, variable]) =>
     !Array.isArray(variable.value) &&
     variable.type !== 'linked_list<int>' &&
-    variable.type !== 'binary_tree<int>'
+    variable.type !== 'binary_tree<int>' &&
+    variable.type !== 'graph<int>'
   )
 
   const sendCodeToBackend = async () => {
@@ -672,6 +677,203 @@ function Visualizer() {
                   {activeStep?.event === 'linked_list_update'
                     ? activeStep.description
                     : `Current linked-list state · ${nodes.length} node${nodes.length === 1 ? '' : 's'}`}
+                </p>
+              </div>
+            )
+          })}
+
+          {graphEntries.map(([name, variable]) => {
+            const graph = variable.value as {
+              vertices: number
+              adjacency: number[][]
+            }
+
+            const vertexCount = Number.isInteger(graph?.vertices)
+              ? Math.max(0, graph.vertices)
+              : 0
+            const adjacency = Array.isArray(graph?.adjacency)
+              ? graph.adjacency
+              : []
+
+            const width = 640
+            const height = 430
+            const centerX = width / 2
+            const centerY = height / 2
+            const radius = Math.min(155, 75 + vertexCount * 13)
+
+            const positions = Array.from(
+              { length: vertexCount },
+              (_, id) => {
+                const angle = -Math.PI / 2 + (2 * Math.PI * id) / Math.max(1, vertexCount)
+                return {
+                  id,
+                  x: centerX + radius * Math.cos(angle),
+                  y: centerY + radius * Math.sin(angle),
+                }
+              }
+            )
+
+            const positionMap = new Map(
+              positions.map((point) => [point.id, point])
+            )
+
+            const previousGraph = (
+              currentStep > 0
+                ? steps[currentStep - 1]?.variables[name]?.value
+                : null
+            ) as { adjacency?: number[][] } | null
+
+            const previousAdjacency = previousGraph?.adjacency ?? []
+
+            const edges = new Map<string, {
+              from: number
+              to: number
+              active: boolean
+            }>()
+
+            adjacency.forEach((neighbors, from) => {
+              if (!Array.isArray(neighbors)) return
+
+              neighbors.forEach((to) => {
+                if (!Number.isInteger(to) || to < 0 || to >= vertexCount) return
+
+                const low = Math.min(from, to)
+                const high = Math.max(from, to)
+                const key = `${low}-${high}`
+
+                const existed = (previousAdjacency[low] ?? []).includes(high) ||
+                  (previousAdjacency[high] ?? []).includes(low)
+
+                if (!edges.has(key)) {
+                  edges.set(key, {
+                    from: low,
+                    to: high,
+                    active: !existed && activeStep?.event === 'graph_update',
+                  })
+                }
+              })
+            })
+
+            const changedVertices = new Set<number>()
+
+            if (activeStep?.event === 'graph_update') {
+              adjacency.forEach((neighbors, vertex) => {
+                const previous = previousAdjacency[vertex] ?? []
+                if (JSON.stringify(neighbors) !== JSON.stringify(previous)) {
+                  changedVertices.add(vertex)
+                  neighbors.forEach((neighbor) => changedVertices.add(neighbor))
+                }
+              })
+            }
+
+            return (
+              <div className="array-visualizer graph-visualizer" key={name}>
+                <div className="array-heading">
+                  <h3>Graph Visualization</h3>
+                  <span>{name} · ADJACENCY LIST</span>
+                </div>
+
+                <div className="graph-meta">
+                  <span>{vertexCount} VERTICES</span>
+                  <span>{edges.size} CONNECTIONS</span>
+                  <span>UNDIRECTED VIEW</span>
+                </div>
+
+                {vertexCount > 0 ? (
+                  <div className="graph-canvas">
+                    <svg
+                      className="graph-svg"
+                      viewBox={`0 0 ${width} ${height}`}
+                      role="img"
+                      aria-label={`Graph with ${vertexCount} vertices and ${edges.size} connections`}
+                    >
+                      {Array.from(edges.values()).map((edge) => {
+                        const from = positionMap.get(edge.from)
+                        const to = positionMap.get(edge.to)
+                        if (!from || !to) return null
+
+                        if (edge.from === edge.to) {
+                          return (
+                            <circle
+                              key={`${edge.from}-${edge.to}`}
+                              className="graph-self-loop"
+                              cx={from.x}
+                              cy={from.y - 28}
+                              r="17"
+                            />
+                          )
+                        }
+
+                        return (
+                          <line
+                            key={`${edge.from}-${edge.to}`}
+                            className={`graph-edge ${edge.active ? 'graph-edge-active' : ''}`}
+                            x1={from.x}
+                            y1={from.y}
+                            x2={to.x}
+                            y2={to.y}
+                          />
+                        )
+                      })}
+
+                      {positions.map((point, index) => (
+                        <g
+                          key={point.id}
+                          className={`graph-node ${changedVertices.has(point.id) ? 'graph-node-active' : ''}`}
+                          style={{ animationDelay: `${index * 65}ms` }}
+                        >
+                          <circle cx={point.x} cy={point.y} r="27" />
+                          <text
+                            className="graph-node-value"
+                            x={point.x}
+                            y={point.y + 5}
+                            textAnchor="middle"
+                          >
+                            {point.id}
+                          </text>
+                          <text
+                            className="graph-node-label"
+                            x={point.x}
+                            y={point.y + 43}
+                            textAnchor="middle"
+                          >
+                            V{point.id}
+                          </text>
+                        </g>
+                      ))}
+                    </svg>
+                  </div>
+                ) : (
+                  <div className="graph-empty">
+                    No vertices in this graph.
+                  </div>
+                )}
+
+                <div className="graph-adjacency">
+                  <div className="graph-adjacency-heading">
+                    <strong>ADJACENCY LIST</strong>
+                    <span>LIVE STATE</span>
+                  </div>
+
+                  <div className="graph-adjacency-grid">
+                    {adjacency.map((neighbors, vertex) => (
+                      <div className="graph-adjacency-row" key={vertex}>
+                        <span className="graph-adjacency-vertex">{vertex}</span>
+                        <span className="graph-adjacency-arrow">→</span>
+                        <span className="graph-adjacency-neighbors">
+                          {Array.isArray(neighbors) && neighbors.length > 0
+                            ? neighbors.join(', ')
+                            : '∅'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <p className="array-status">
+                  {activeStep?.event === 'graph_update'
+                    ? activeStep.description
+                    : `Current graph state · ${vertexCount} vertices · ${edges.size} connections`}
                 </p>
               </div>
             )
