@@ -31,3 +31,8 @@ venv/
 # Compiled C++
 *.exe
 backend/test
+
+# Environment secrets
+.env
+.env.*
+!.env.example

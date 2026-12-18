@@ -1,4 +1,3 @@
-
 import { useState } from 'react'
 import Editor from '@monaco-editor/react'
 import { Bot, Sparkles, Code2, Clock, Brain } from 'lucide-react'
@@ -16,19 +15,56 @@ int main() {
 
     return 0;
 }`)
-  
-  const [explanation, setExplanation] = useState('Your code explanation will appear here.')
+  const [explanation, setExplanation] = useState(
+    'Your AI-generated code explanation will appear here.'
+  )
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
 
-  const explainCode = () => {
+  const explainCode = async () => {
+    if (!code.trim()) {
+      setError('Please enter some C++ code first.')
+      return
+    }
+
     setLoading(true)
+    setError('')
+    setExplanation('AI is analyzing your code...')
 
-    setTimeout(() => {
-      setExplanation(
-        'This code initializes a vector of integers and creates two variables, maxProd and minProd. These variables are used to track the maximum and minimum products encountered while processing the array. Tracking both is important because multiplying two negative numbers can produce a positive result.'
-      )
+    try {
+      const response = await fetch('http://127.0.0.1:8000/ai/explain', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          code,
+          language: 'cpp',
+        }),
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(
+          data.detail || data.error || 'Failed to generate explanation.'
+        )
+      }
+
+      if (!data.explanation) {
+        throw new Error('The AI returned an empty explanation.')
+      }
+
+      setExplanation(data.explanation)
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Something went wrong.'
+
+      setError(message)
+      setExplanation('The explanation could not be generated.')
+    } finally {
       setLoading(false)
-    }, 1000)
+    }
   }
 
   return (
@@ -76,7 +112,7 @@ int main() {
         disabled={loading}
       >
         <Sparkles size={16} />
-        {loading ? 'Analyzing...' : 'Explain My Code'}
+        {loading ? 'Analyzing with AI...' : 'Explain My Code'}
       </button>
 
       <div className="explanation-card">
@@ -85,7 +121,13 @@ int main() {
           <h3>AI Explanation</h3>
         </div>
 
-        <p>{explanation}</p>
+        {error && (
+          <p role="alert" style={{ color: '#ff6b6b', marginBottom: '12px' }}>
+            {error}
+          </p>
+        )}
+
+        <p style={{ whiteSpace: 'pre-wrap' }}>{explanation}</p>
       </div>
 
       <div className="ai-feature-grid">

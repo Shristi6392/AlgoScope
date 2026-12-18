@@ -2,9 +2,17 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+import os
 import subprocess
 import tempfile
 from pathlib import Path
+
+from dotenv import load_dotenv
+import json
+import urllib.error
+import urllib.request
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 from backend.tracing.instrumentation import instrument_cpp_source
 from backend.tracing.ast_parser import CppSyntaxError
@@ -14,6 +22,11 @@ from backend.tracing.parser import parse_runtime_events
 class CodeRequest(BaseModel):
     code: str = Field(min_length=1, max_length=50000)
     input: str = ""
+    language: str = "cpp"
+
+
+class AIExplainRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=20000)
     language: str = "cpp"
 
 
@@ -45,19 +58,107 @@ def health():
     return {"status": "healthy"}
 
 
-def validate_request(request: CodeRequest):
+
+@app.post("/ai/explain")
+def explain_code(request: AIExplainRequest):
+    code = request.code.strip()
+
+    if not code:
+        raise HTTPException(status_code=400, detail="Code cannot be empty.")
+
     if request.language.lower() != "cpp":
-        raise HTTPException(
-            status_code=400,
-            detail="Currently only C++ is supported."
-        )
+        raise HTTPException(status_code=400, detail="Currently only C++ is supported.")
 
-    if not request.code.strip():
-        raise HTTPException(
-            status_code=400,
-            detail="Code cannot be empty."
-        )
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    if not api_key:
+        raise HTTPException(status_code=503, detail="OpenRouter API key is not configured on the backend.")
 
+    model = os.getenv("OPENROUTER_MODEL", "openrouter/free")
+
+    prompt = f"""You are AlgoScope's expert C++ and Data Structures & Algorithms tutor.
+
+Explain this C++ code accurately and in beginner-friendly language.
+
+Use these sections:
+1. OVERVIEW — what the program does.
+2. LOGIC BREAKDOWN — explain important statements and the algorithm.
+3. STEP-BY-STEP EXAMPLE — trace an example using the actual code.
+4. TIME COMPLEXITY — give Big-O and explain why.
+5. SPACE COMPLEXITY — give Big-O and explain why.
+6. EDGE CASES — mention relevant cases the code may not handle.
+
+Important:
+- Explain only what the submitted code actually does.
+- Do not invent missing algorithm steps.
+- Clearly point out bugs or incomplete code.
+- Keep the explanation readable and educational.
+- Use plain text headings and bullet points. No Markdown tables.
+
+C++ CODE:
+```cpp
+{code}
+```"""
+
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.2,
+        "max_tokens": 1800,
+    }
+
+    api_request = urllib.request.Request(
+        "https://openrouter.ai/api/v1/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "X-Title": "AlgoScope",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(api_request, timeout=90) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        choices = result.get("choices") or []
+        message = choices[0].get("message", {}) if choices else {}
+        content = message.get("content", "")
+
+        if isinstance(content, list):
+            explanation = "\n".join(
+                item.get("text", "") for item in content
+                if isinstance(item, dict) and item.get("type") == "text"
+            ).strip()
+        else:
+            explanation = (content or "").strip()
+
+        if not explanation:
+            raise HTTPException(status_code=502, detail="OpenRouter returned an empty explanation.")
+
+        return {
+            "status": "success",
+            "model": result.get("model", model),
+            "explanation": explanation,
+        }
+
+    except HTTPException:
+        raise
+    except urllib.error.HTTPError as exc:
+        provider_error = exc.read().decode("utf-8", errors="replace")[:1200]
+        provider_error = provider_error.replace(api_key, "[REDACTED]")
+        print(f"OpenRouter API error (HTTP {exc.code}): {provider_error}", flush=True)
+        raise HTTPException(
+            status_code=502,
+            detail=f"OpenRouter request failed (HTTP {exc.code}). Check backend logs."
+        )
+    except Exception as exc:
+        error_message = str(exc).replace(api_key, "[REDACTED]")
+        print(f"OpenRouter API error ({type(exc).__name__}): {error_message}", flush=True)
+        raise HTTPException(
+            status_code=502,
+            detail="OpenRouter could not generate an explanation. Check backend logs."
+        )
 
 @app.post("/code/prepare")
 def prepare_code(request: CodeRequest):
