@@ -191,6 +191,98 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                 )
             )
 
+        elif event_type == "matrix_update":
+            name = event_data.get("name")
+            values = event_data.get("values")
+            rows = event_data.get("rows")
+            cols = event_data.get("cols")
+            changed_row = event_data.get("changed_row", -1)
+            changed_col = event_data.get("changed_col", -1)
+            operation = event_data.get("operation")
+
+            valid_values = (
+                isinstance(values, list)
+                and len(values) == rows
+                and all(
+                    isinstance(row, list)
+                    and len(row) == cols
+                    and all(
+                        isinstance(value, int) and not isinstance(value, bool)
+                        for value in row
+                    )
+                    for row in values
+                )
+            ) if (
+                isinstance(rows, int) and not isinstance(rows, bool)
+                and rows > 0
+                and isinstance(cols, int) and not isinstance(cols, bool)
+                and cols > 0
+            ) else False
+
+            valid_coordinates = (
+                changed_row == -1 and changed_col == -1
+            ) or (
+                isinstance(changed_row, int)
+                and not isinstance(changed_row, bool)
+                and isinstance(changed_col, int)
+                and not isinstance(changed_col, bool)
+                and 0 <= changed_row < rows
+                and 0 <= changed_col < cols
+            )
+
+            if (
+                not isinstance(name, str)
+                or not name.isidentifier()
+                or not valid_values
+                or not valid_coordinates
+                or operation not in {"initialize", "update"}
+                or (
+                    operation == "initialize"
+                    and (changed_row != -1 or changed_col != -1)
+                )
+                or (
+                    operation == "update"
+                    and (changed_row < 0 or changed_col < 0)
+                )
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid matrix update event.",
+                )
+
+            current_variables[name] = VariableState(
+                value=copy.deepcopy(values),
+                initialized=True,
+                type="int[][]",
+            )
+
+            is_initialization = operation == "initialize"
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="matrix_update",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=(
+                        f"{name} initialized ({rows} x {cols})"
+                        if is_initialization
+                        else (
+                            f"{name}[{changed_row}][{changed_col}] "
+                            f"updated to {values[changed_row][changed_col]}"
+                        )
+                    ),
+                    changed_row=(
+                        None if is_initialization else changed_row
+                    ),
+                    changed_col=(
+                        None if is_initialization else changed_col
+                    ),
+                )
+            )
+
         elif event_type == "vector_update":
             name = event_data.get("name")
             values = event_data.get("values")

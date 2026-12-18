@@ -144,6 +144,39 @@ namespace algoscope_runtime {
         }
     }
 
+    template <std::size_t Rows, std::size_t Cols>
+    inline void emit_int_matrix(
+        const char* name,
+        const int (&values)[Rows][Cols],
+        int line,
+        const char* operation,
+        int changed_row = -1,
+        int changed_col = -1
+    ) {
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+        if (trace) {
+            trace << "{\"event\":\"matrix_update\","
+                  << "\"name\":\"" << name << "\","
+                  << "\"rows\":" << Rows << ","
+                  << "\"cols\":" << Cols << ","
+                  << "\"values\":[";
+            for (std::size_t row = 0; row < Rows; ++row) {
+                if (row > 0) trace << ",";
+                trace << "[";
+                for (std::size_t col = 0; col < Cols; ++col) {
+                    if (col > 0) trace << ",";
+                    trace << values[row][col];
+                }
+                trace << "]";
+            }
+            trace << "],\"changed_row\":" << changed_row
+                  << ",\"changed_col\":" << changed_col
+                  << ",\"line\":" << line
+                  << ",\"operation\":\"" << operation << "\"}"
+                  << '\n';
+        }
+    }
+
     inline void emit_int_stack(
         const char* name,
         const std::stack<int>& values,
@@ -425,6 +458,14 @@ def is_supported_int_array(type_name):
     return re.fullmatch(r"(?:signed )?int\[\d+\]", normalized) is not None
 
 
+def is_supported_int_matrix(type_name):
+    normalized = " ".join(type_name.replace("const", "").split())
+    return re.fullmatch(
+        r"(?:signed )?int\[\d+\]\[\d+\]",
+        normalized,
+    ) is not None
+
+
 def is_supported_int_vector(type_name):
     normalized = " ".join(type_name.split())
     return re.fullmatch(
@@ -535,6 +576,15 @@ def instrument_cpp_source(
         and record.get("name")
         and record.get("initialized")
         and is_supported_int_array(record.get("type", ""))
+    }
+
+    supported_matrices = {
+        record["name"]: record
+        for record in records
+        if record.get("kind") == "variable"
+        and record.get("name")
+        and record.get("initialized")
+        and is_supported_int_matrix(record.get("type", ""))
     }
 
     supported_vectors = {
@@ -665,6 +715,17 @@ def instrument_cpp_source(
         )
         add_hook(position, hook)
 
+    def add_matrix_hook(
+        position, name, line, operation="initialize",
+        changed_row=-1, changed_col=-1
+    ):
+        hook = (
+            f'\nalgoscope_runtime::emit_int_matrix('
+            f'"{name}", {name}, {line}, "{operation}", '
+            f'{changed_row}, {changed_col});\n'
+        )
+        add_hook(position, hook)
+
     def add_vector_hook(position, name, line, operation):
         hook = (
             f'\nalgoscope_runtime::emit_int_vector('
@@ -756,6 +817,19 @@ def instrument_cpp_source(
             ):
                 add_array_hook(
                     end, name, statement.get("line", 0)
+                )
+
+        for name, variable in supported_matrices.items():
+            variable_start = variable.get("start_offset")
+            variable_end = variable.get("end_exclusive")
+            if (
+                variable_start is not None
+                and variable_end is not None
+                and start <= variable_start
+                and variable_end <= end
+            ):
+                add_matrix_hook(
+                    end, name, statement.get("line", 0), "initialize"
                 )
 
         for name, variable in supported_vectors.items():
@@ -1110,6 +1184,30 @@ def instrument_cpp_source(
                     record.get("line", 0),
                     "update",
                 )
+
+        if name in supported_matrices:
+            matrix_pattern = (
+                rb"\s*" + re.escape(name.encode("ascii")) +
+                rb"\s*\[\s*([A-Za-z_]\w*|\d+)\s*\]"
+                rb"\s*\[\s*([A-Za-z_]\w*|\d+)\s*\]"
+            )
+            matrix_match = re.match(matrix_pattern, statement_source)
+
+            if not matrix_match:
+                continue
+
+            row_expression = matrix_match.group(1).decode("ascii")
+            col_expression = matrix_match.group(2).decode("ascii")
+
+            add_matrix_hook(
+                statement_end,
+                name,
+                record.get("line", 0),
+                "update",
+                row_expression,
+                col_expression,
+            )
+            continue
 
         if name in supported_maps:
             add_map_hook(statement_end, name, record.get("line", 0), "update")

@@ -23,6 +23,8 @@ class ExecutionStep:
     loop_id: int | None = None
     iteration: int | None = None
     changed_index: int | None = None
+    changed_row: int | None = None
+    changed_col: int | None = None
 
 
 @dataclass
@@ -49,6 +51,8 @@ class ExecutionTrace:
                     "loop_id": step.loop_id,
                     "iteration": step.iteration,
                     "changed_index": step.changed_index,
+                    "changed_row": step.changed_row,
+                    "changed_col": step.changed_col,
                     "variables": {
                         name: {
                             "value": variable.value,

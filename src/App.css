@@ -1630,3 +1630,148 @@ button {
     transition: none !important;
   }
 }
+
+/* =========================================
+   ALGOSCOPE - 2D MATRIX VISUALIZATION
+   ========================================= */
+
+.matrix-grid-wrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  overflow-x: auto;
+  padding: 28px 18px;
+  margin: 18px 0;
+  background: linear-gradient(145deg, #111b29, #0b111b);
+  border: 1px solid #293c50;
+  border-radius: 14px;
+  box-shadow: inset 0 0 30px #00d9ff08;
+  animation: matrixReveal 0.45s ease both;
+}
+
+.matrix-column-labels,
+.matrix-row {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+}
+
+.matrix-corner-label,
+.matrix-axis-label {
+  min-width: 0;
+  color: #8193a9;
+  font-family: monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-align: center;
+}
+
+.matrix-row-label {
+  color: #c586ff;
+}
+
+.matrix-cell {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 76px;
+  height: 78px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  background: linear-gradient(145deg, #1b293a, #111a27);
+  border: 1px solid #40546b;
+  border-radius: 12px;
+  box-shadow: inset 0 0 14px #ffffff05, 0 4px 12px #00000025;
+  transition: transform 0.3s ease, background 0.3s ease,
+    border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.matrix-cell-index {
+  color: #8498ae;
+  font-family: monospace;
+  font-size: 10px;
+}
+
+.matrix-cell strong {
+  color: #e4edf7;
+  font-family: monospace;
+  font-size: 23px;
+  font-weight: 800;
+}
+
+.matrix-cell:hover {
+  border-color: #a78bfa;
+  transform: translateY(-3px);
+  box-shadow: 0 6px 18px #a78bfa20;
+}
+
+.matrix-cell.selected {
+  background: linear-gradient(145deg, #124456, #142c40);
+  border: 2px solid #00d9ff;
+  box-shadow: 0 0 12px #00d9ff55, 0 0 28px #00d9ff20,
+    inset 0 0 18px #00d9ff18;
+  transform: translateY(-5px) scale(1.05);
+  animation: matrixCellPulse 0.65s ease;
+}
+
+.matrix-cell.selected strong {
+  color: #00e5ff;
+  text-shadow: 0 0 14px #00d9ff90;
+}
+
+.matrix-cell.selected .matrix-cell-index {
+  color: #8defff;
+}
+
+@keyframes matrixReveal {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes matrixCellPulse {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  45% {
+    transform: translateY(-8px) scale(1.09);
+    box-shadow: 0 0 30px #00d9ff75;
+  }
+  100% {
+    transform: translateY(-5px) scale(1.05);
+  }
+}
+
+@media (max-width: 600px) {
+  .matrix-grid-wrapper {
+    padding: 20px 10px;
+  }
+
+  .matrix-column-labels,
+  .matrix-row {
+    gap: 7px;
+  }
+
+  .matrix-cell {
+    min-width: 62px;
+    height: 68px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .matrix-grid-wrapper,
+  .matrix-cell {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -45,6 +45,8 @@ type ExecutionStep = {
   loop_id: number | null
   iteration: number | null
   changed_index: number | null
+  changed_row: number | null
+  changed_col: number | null
   variables: Record<string, VariableState>
 }
 
@@ -350,13 +352,17 @@ function Visualizer() {
             const isVector = variable.type === 'vector<int>'
             const isMap = variable.type === 'map<int,int>'
             const isSet = variable.type === 'set<int>'
+            const isMatrix = variable.type === 'int[][]'
             const values = variable.value as unknown[]
+            const matrixValues = values as unknown[][]
 
             return (
               <div className="array-visualizer" key={name}>
                 <div className="array-heading">
                   <h3>
-                    {isStack
+                    {isMatrix
+                      ? '2D Matrix Visualization'
+                      : isStack
                       ? 'Stack Visualization'
                       : isQueue
                         ? 'Queue Visualization'
@@ -371,7 +377,9 @@ function Visualizer() {
                               : 'Array Visualization'}
                   </h3>
                   <span>
-                    {isStack
+                    {isMatrix
+                      ? `${name} (${matrixValues.length} × ${matrixValues[0]?.length ?? 0})`
+                      : isStack
                       ? `${name} (stack)`
                       : isQueue
                         ? `${name} (queue)`
@@ -387,6 +395,58 @@ function Visualizer() {
                   </span>
                 </div>
 
+                {isMatrix ? (
+                  <div className="matrix-grid-wrapper">
+                    <div
+                      className="matrix-column-labels"
+                      style={{
+                        gridTemplateColumns: `76px repeat(${matrixValues[0]?.length ?? 0}, minmax(76px, 92px))`,
+                      }}
+                    >
+                      <span className="matrix-corner-label">INDEX</span>
+                      {matrixValues[0]?.map((_, colIndex) => (
+                        <span className="matrix-axis-label" key={colIndex}>
+                          COL {colIndex}
+                        </span>
+                      ))}
+                    </div>
+
+                    {matrixValues.map((row, rowIndex) => (
+                      <div
+                        className="matrix-row"
+                        key={rowIndex}
+                        style={{
+                          gridTemplateColumns: `76px repeat(${row.length}, minmax(76px, 92px))`,
+                        }}
+                      >
+                        <span className="matrix-axis-label matrix-row-label">
+                          ROW {rowIndex}
+                        </span>
+
+                        {row.map((value, colIndex) => {
+                          const isActiveCell =
+                            activeStep?.event === 'matrix_update' &&
+                            activeStep.changed_row === rowIndex &&
+                            activeStep.changed_col === colIndex
+
+                          return (
+                            <div
+                              key={`${rowIndex}-${colIndex}`}
+                              className={`matrix-cell ${
+                                isActiveCell ? 'selected' : ''
+                              }`}
+                            >
+                              <span className="matrix-cell-index">
+                                [{rowIndex}][{colIndex}]
+                              </span>
+                              <strong>{formatValue(value)}</strong>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
                 <div className={`array-cells ${
                   isStack ? 'stack-cells' :
                   isQueue ? 'queue-cells' :
@@ -464,9 +524,14 @@ function Visualizer() {
                     })
                   )}
                 </div>
+                )}
 
                 <p className="array-status">
-                  {isStack
+                  {isMatrix
+                    ? activeStep?.event === 'matrix_update'
+                      ? activeStep.description
+                      : 'Matrix layout: rows × columns'
+                    : isStack
                     ? activeStep?.event === 'stack_update'
                       ? activeStep.description
                       : 'Current stack state (top to bottom)'
