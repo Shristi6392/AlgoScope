@@ -1775,3 +1775,167 @@ button {
     transition: none !important;
   }
 }
+
+
+/* Animated Binary Tree Visualization */
+.binary-tree-visualizer {
+  overflow: hidden;
+}
+
+.binary-tree-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 4px 0 8px;
+}
+
+.binary-tree-root-label,
+.binary-tree-root-value,
+.binary-tree-count {
+  padding: 6px 11px;
+  border-radius: 6px;
+  font-family: monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.binary-tree-root-label {
+  color: #07131b;
+  background: linear-gradient(135deg, #00d9ff, #00ffb3);
+  box-shadow: 0 0 14px #00d9ff35;
+}
+
+.binary-tree-root-value {
+  color: #00d9ff;
+  background: #00d9ff0d;
+  border: 1px solid #00d9ff55;
+}
+
+.binary-tree-count {
+  color: #c586ff;
+  border: 1px solid #c586ff45;
+  background: #c586ff0c;
+}
+
+.binary-tree-canvas {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 20px 8px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: #334155 transparent;
+  background:
+    radial-gradient(ellipse at 50% 0%, #00d9ff0b, transparent 65%),
+    #0d1117;
+  border: 1px solid #293747;
+  border-radius: 10px;
+}
+
+.binary-tree-svg {
+  display: block;
+  max-width: none;
+  margin: 0 auto;
+  overflow: visible;
+}
+
+.binary-tree-edge {
+  stroke: #00d9ff85;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  fill: none;
+  stroke-dasharray: 7 5;
+  animation: treeEdgeDraw 0.65s ease both, treeEdgeFlow 3s linear infinite;
+}
+
+.binary-tree-edge-label {
+  fill: #8295aa;
+  font-family: monospace;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.binary-tree-node {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: treeNodeEnter 0.48s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+.binary-tree-node circle {
+  fill: url(#binaryTreeNodeGradient);
+  fill: #142536;
+  stroke: #00d9ff85;
+  stroke-width: 2;
+  filter: drop-shadow(0 0 7px #00d9ff25);
+  transition: fill 0.25s ease, stroke 0.25s ease, filter 0.25s ease;
+}
+
+.binary-tree-node-value {
+  fill: #e6f7ff;
+  font-family: monospace;
+  font-size: 17px;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+.binary-tree-node-id {
+  fill: #71869c;
+  font-family: monospace;
+  font-size: 9px;
+  pointer-events: none;
+}
+
+.binary-tree-root-caption {
+  fill: #00ffb3;
+  font-family: monospace;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 1.5px;
+}
+
+.binary-tree-node.tree-node-active circle {
+  fill: #164052;
+  stroke: #00ffb3;
+  stroke-width: 3;
+  filter: drop-shadow(0 0 11px #00ffb36b);
+}
+
+.binary-tree-empty {
+  margin: 18px 0;
+  padding: 28px;
+  color: #718096;
+  border: 1px dashed #344253;
+  border-radius: 9px;
+  text-align: center;
+  font-family: monospace;
+  font-size: 13px;
+}
+
+@keyframes treeNodeEnter {
+  from { opacity: 0; transform: scale(0.55) translateY(12px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes treeEdgeDraw {
+  from { stroke-dashoffset: 35; opacity: 0; }
+  to { stroke-dashoffset: 0; opacity: 1; }
+}
+
+@keyframes treeEdgeFlow {
+  to { stroke-dashoffset: -24; }
+}
+
+@media (max-width: 600px) {
+  .binary-tree-canvas { padding: 14px 4px; }
+  .binary-tree-svg { margin-left: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .binary-tree-node,
+  .binary-tree-edge {
+    animation: none !important;
+    opacity: 1;
+  }
+}

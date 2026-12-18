@@ -85,6 +85,52 @@ function formatEvent(event: string): string {
     .replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
+type BinaryTreeNode = {
+  id: number
+  value: number
+  left: number | null
+  right: number | null
+}
+
+type PositionedTreeNode = BinaryTreeNode & {
+  x: number
+  y: number
+  depth: number
+}
+
+function layoutBinaryTree(
+  root: number | null,
+  nodes: BinaryTreeNode[]
+): PositionedTreeNode[] {
+  const nodeMap = new Map(nodes.map((node) => [node.id, node]))
+  const visited = new Set<number>()
+  const positioned: PositionedTreeNode[] = []
+  let cursor = 0
+
+  const visit = (id: number | null, depth: number) => {
+    if (id === null || visited.has(id)) return
+
+    const node = nodeMap.get(id)
+    if (!node) return
+
+    visited.add(id)
+    visit(node.left, depth + 1)
+
+    positioned.push({
+      ...node,
+      x: 80 + cursor * 130,
+      y: 65 + depth * 112,
+      depth,
+    })
+
+    cursor += 1
+    visit(node.right, depth + 1)
+  }
+
+  visit(root, 0)
+  return positioned
+}
+
 function Visualizer() {
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const decorationsRef = useRef<string[]>([])
@@ -112,12 +158,18 @@ function Visualizer() {
     variable.type === 'linked_list<int>'
   )
 
+  const binaryTreeEntries = variableEntries.filter(([, variable]) =>
+    variable.type === 'binary_tree<int>'
+  )
+
   const arrayEntries = variableEntries.filter(([, variable]) =>
     Array.isArray(variable.value)
   )
 
   const scalarEntries = variableEntries.filter(([, variable]) =>
-    !Array.isArray(variable.value) && variable.type !== 'linked_list<int>'
+    !Array.isArray(variable.value) &&
+    variable.type !== 'linked_list<int>' &&
+    variable.type !== 'binary_tree<int>'
   )
 
   const sendCodeToBackend = async () => {
@@ -620,6 +672,176 @@ function Visualizer() {
                   {activeStep?.event === 'linked_list_update'
                     ? activeStep.description
                     : `Current linked-list state · ${nodes.length} node${nodes.length === 1 ? '' : 's'}`}
+                </p>
+              </div>
+            )
+          })}
+
+          {binaryTreeEntries.map(([name, variable]) => {
+            const tree = variable.value as {
+              root: number | null
+              nodes: BinaryTreeNode[]
+            }
+
+            const nodes = Array.isArray(tree?.nodes) ? tree.nodes : []
+            const positionedNodes = layoutBinaryTree(tree?.root ?? null, nodes)
+            const positionMap = new Map(
+              positionedNodes.map((node) => [node.id, node])
+            )
+
+            const maxDepth = Math.max(
+              0,
+              ...positionedNodes.map((node) => node.depth)
+            )
+            const svgWidth = Math.max(640, positionedNodes.length * 130 + 30)
+            const svgHeight = Math.max(150, (maxDepth + 1) * 112 + 45)
+
+            const previousTree = (
+              currentStep > 0
+                ? steps[currentStep - 1]?.variables[name]?.value
+                : null
+            ) as { nodes?: BinaryTreeNode[] } | null
+
+            const previousMap = new Map(
+              (previousTree?.nodes ?? []).map((node) => [node.id, node])
+            )
+
+            const changedNodeIds = new Set(
+              activeStep?.event === 'tree_update'
+                ? nodes
+                    .filter((node) => {
+                      const previous = previousMap.get(node.id)
+                      return (
+                        !previous ||
+                        previous.value !== node.value ||
+                        previous.left !== node.left ||
+                        previous.right !== node.right
+                      )
+                    })
+                    .map((node) => node.id)
+                : []
+            )
+
+            return (
+              <div className="array-visualizer binary-tree-visualizer" key={name}>
+                <div className="array-heading">
+                  <h3>Binary Tree Visualization</h3>
+                  <span>{name} · BINARY TREE</span>
+                </div>
+
+                <div className="binary-tree-meta">
+                  <span className="binary-tree-root-label">ROOT</span>
+                  <span className="binary-tree-root-value">
+                    {tree?.root == null ? 'NULL' : `NODE #${tree.root}`}
+                  </span>
+                  <span className="binary-tree-count">
+                    {nodes.length} NODE{nodes.length === 1 ? '' : 'S'}
+                  </span>
+                </div>
+
+                {positionedNodes.length > 0 ? (
+                  <div className="binary-tree-canvas">
+                    <svg
+                      className="binary-tree-svg"
+                      viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+                      width={svgWidth}
+                      height={svgHeight}
+                      role="img"
+                      aria-label={`Binary tree containing ${nodes.length} nodes`}
+                    >
+                      {positionedNodes.map((node) => {
+                        const children = [
+                          { id: node.left, label: 'L' },
+                          { id: node.right, label: 'R' },
+                        ]
+
+                        return children.map(({ id, label }) => {
+                          if (id === null) return null
+
+                          const child = positionMap.get(id)
+                          if (!child) return null
+
+                          const midX = (node.x + child.x) / 2
+                          const midY = (node.y + child.y) / 2
+
+                          return (
+                            <g key={`${node.id}-${label}-${id}`}>
+                              <line
+                                className="binary-tree-edge"
+                                x1={node.x}
+                                y1={node.y + 30}
+                                x2={child.x}
+                                y2={child.y - 30}
+                              />
+                              <text
+                                className="binary-tree-edge-label"
+                                x={midX + (label === 'L' ? -9 : 9)}
+                                y={midY - 5}
+                                textAnchor="middle"
+                              >
+                                {label}
+                              </text>
+                            </g>
+                          )
+                        })
+                      })}
+
+                      {positionedNodes.map((node, index) => (
+                        <g
+                          key={node.id}
+                          className={`binary-tree-node ${
+                            changedNodeIds.has(node.id) ? 'tree-node-active' : ''
+                          }`}
+                          style={{ animationDelay: `${index * 65}ms` }}
+                        >
+                          {node.id === tree.root && (
+                            <text
+                              className="binary-tree-root-caption"
+                              x={node.x}
+                              y={node.y - 43}
+                              textAnchor="middle"
+                            >
+                              ROOT
+                            </text>
+                          )}
+
+                          <circle
+                            cx={node.x}
+                            cy={node.y}
+                            r="29"
+                          />
+
+                          <text
+                            className="binary-tree-node-value"
+                            x={node.x}
+                            y={node.y + 6}
+                            textAnchor="middle"
+                          >
+                            {node.value}
+                          </text>
+
+                          <text
+                            className="binary-tree-node-id"
+                            x={node.x}
+                            y={node.y + 46}
+                            textAnchor="middle"
+                          >
+                            #{node.id}
+                          </text>
+                        </g>
+                      ))}
+                    </svg>
+                  </div>
+                ) : (
+                  <div className="binary-tree-empty">
+                    Tree is empty · ROOT → NULL
+                  </div>
+                )}
+
+                <p className="array-status">
+                  {activeStep?.event === 'tree_update'
+                    ? activeStep.description
+                    : `Current binary-tree state · ${nodes.length} node${nodes.length === 1 ? '' : 's'}`}
                 </p>
               </div>
             )

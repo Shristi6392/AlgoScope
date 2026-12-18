@@ -427,6 +427,95 @@ namespace algoscope_runtime {
         }
     }
 
+
+    template <typename NodeType>
+    inline void emit_binary_tree(
+        const char* name,
+        NodeType* root,
+        int line,
+        const char* operation
+    ) {
+        static std::map<const void*, int> stable_ids;
+        static int next_id = 0;
+
+        std::vector<NodeType*> nodes;
+        std::map<NodeType*, int> local_ids;
+
+        if (root != nullptr) {
+            nodes.push_back(root);
+            local_ids[root] = 0;
+        }
+
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            NodeType* current = nodes[i];
+
+            NodeType* children[] = {
+                current->left,
+                current->right
+            };
+
+            for (NodeType* child : children) {
+                if (child == nullptr || local_ids.count(child)) {
+                    continue;
+                }
+
+                local_ids[child] = static_cast<int>(nodes.size());
+                nodes.push_back(child);
+            }
+        }
+
+        for (NodeType* node : nodes) {
+            if (!stable_ids.count(node)) {
+                stable_ids[node] = next_id++;
+            }
+        }
+
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+        if (!trace) return;
+
+        trace << "{\"event\":\"tree_update\",\"name\":";
+        write_json_string(trace, name);
+        trace << ",\"root\":";
+
+        if (root == nullptr) {
+            trace << "null";
+        } else {
+            trace << stable_ids[root];
+        }
+
+        trace << ",\"nodes\":[";
+
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            if (i > 0) trace << ",";
+
+            NodeType* node = nodes[i];
+
+            trace << "{\"id\":" << stable_ids[node]
+                  << ",\"value\":" << node->data
+                  << ",\"left\":";
+
+            if (node->left == nullptr || !local_ids.count(node->left)) {
+                trace << "null";
+            } else {
+                trace << stable_ids[node->left];
+            }
+
+            trace << ",\"right\":";
+
+            if (node->right == nullptr || !local_ids.count(node->right)) {
+                trace << "null";
+            } else {
+                trace << stable_ids[node->right];
+            }
+
+            trace << "}";
+        }
+
+        trace << "],\"line\":" << line << ",\"operation\":";
+        write_json_string(trace, operation);
+        trace << "}\n";
+    }
+
     inline bool record_condition(bool result, int line, bool has_else) {
         std::ofstream trace(__TRACE_PATH__, std::ios::app);
 
@@ -685,6 +774,42 @@ def instrument_cpp_source(
         )
     }
 
+    binary_tree_node_types = set()
+
+    for match in re.finditer(
+        r"\bstruct\s+([A-Za-z_]\w*)\s*\{([^{}]*)\}",
+        source,
+        re.DOTALL,
+    ):
+        node_type, body = match.groups()
+
+        has_data = re.search(r"\bint\s+data\s*;", body)
+        has_left = re.search(
+            rf"\b{re.escape(node_type)}\s*\*\s*left\s*;",
+            body,
+        )
+        has_right = re.search(
+            rf"\b{re.escape(node_type)}\s*\*\s*right\s*;",
+            body,
+        )
+
+        if has_data and has_left and has_right:
+            binary_tree_node_types.add(node_type)
+
+    supported_binary_trees = {
+        record["name"]: record
+        for record in records
+        if record.get("kind") == "variable"
+        and record.get("name")
+        and any(
+            re.fullmatch(
+                rf"(?:struct\s+)?{re.escape(node_type)}\s*\*",
+                " ".join(record.get("type", "").split()),
+            )
+            for node_type in binary_tree_node_types
+        )
+    }
+
     edits = {}
 
     def add_hook(position, hook):
@@ -771,6 +896,13 @@ def instrument_cpp_source(
     def add_linked_list_hook(position, name, line, operation):
         hook = (
             f'\nalgoscope_runtime::emit_linked_list('
+            f'"{name}", {name}, {line}, "{operation}");\n'
+        )
+        add_hook(position, hook)
+
+    def add_tree_hook(position, name, line, operation):
+        hook = (
+            f'\nalgoscope_runtime::emit_binary_tree('
             f'"{name}", {name}, {line}, "{operation}");\n'
         )
         add_hook(position, hook)
@@ -1002,6 +1134,32 @@ def instrument_cpp_source(
                     end, name, statement.get("line", 0), "initialize"
                 )
 
+    # Capture initialized binary-tree root pointers.
+    for statement in declaration_statements:
+        start = statement.get("start_offset")
+        end = statement.get("end_exclusive")
+
+        if start is None or end is None:
+            continue
+
+        if not is_simple_statement(source_bytes, start):
+            continue
+
+        for name, variable in supported_binary_trees.items():
+            variable_start = variable.get("start_offset")
+            variable_end = variable.get("end_exclusive")
+
+            if (
+                variable.get("initialized")
+                and variable_start is not None
+                and variable_end is not None
+                and start <= variable_start
+                and variable_end <= end
+            ):
+                add_tree_hook(
+                    end, name, statement.get("line", 0), "initialize"
+                )
+
     # Record the actual result of each supported if condition.
     for record in records:
         if record.get("kind") != "IfStmt":
@@ -1132,9 +1290,19 @@ def instrument_cpp_source(
         if statement_end is None:
             continue
 
-        # Capture linked-list changes made through next-pointer assignments.
         statement_source = source_bytes[start:statement_end]
 
+        # Capture changes to a supported binary tree.
+        if name in supported_binary_trees:
+            add_tree_hook(
+                statement_end,
+                name,
+                record.get("line", 0),
+                "update",
+            )
+            continue
+
+        # Capture linked-list changes made through next-pointer assignments.
         if re.search(rb"(?:->|\.)\s*next\b", statement_source):
             eligible_lists = [
                 (list_name, list_record)

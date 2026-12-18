@@ -677,6 +677,94 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                 )
             )
 
+        elif event_type == "tree_update":
+            name = event_data.get("name")
+            root = event_data.get("root")
+            nodes = event_data.get("nodes")
+            operation = event_data.get("operation")
+
+            valid_nodes = (
+                isinstance(nodes, list)
+                and all(
+                    isinstance(node, dict)
+                    and isinstance(node.get("id"), int)
+                    and not isinstance(node.get("id"), bool)
+                    and isinstance(node.get("value"), int)
+                    and not isinstance(node.get("value"), bool)
+                    and all(
+                        node.get(pointer) is None
+                        or (
+                            isinstance(node.get(pointer), int)
+                            and not isinstance(node.get(pointer), bool)
+                        )
+                        for pointer in ("left", "right")
+                    )
+                    for node in nodes
+                )
+            )
+
+            node_ids = (
+                [node["id"] for node in nodes]
+                if valid_nodes
+                else []
+            )
+
+            valid_links = (
+                valid_nodes
+                and len(node_ids) == len(set(node_ids))
+                and all(
+                    node[pointer] is None or node[pointer] in node_ids
+                    for node in nodes
+                    for pointer in ("left", "right")
+                )
+                and (
+                    root is None
+                    or (
+                        isinstance(root, int)
+                        and not isinstance(root, bool)
+                        and root in node_ids
+                    )
+                )
+            )
+
+            if (
+                not isinstance(name, str)
+                or not name.isidentifier()
+                or not valid_links
+                or operation not in ("initialize", "update")
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid binary-tree update event.",
+                )
+
+            current_variables[name] = VariableState(
+                value={
+                    "root": root,
+                    "nodes": copy.deepcopy(nodes),
+                },
+                initialized=True,
+                type="binary_tree<int>",
+            )
+
+            description = (
+                f"{name} initialized with {len(nodes)} node(s)"
+                if operation == "initialize"
+                else f"{name} updated: {len(nodes)} node(s)"
+            )
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="tree_update",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=description,
+                )
+            )
+
         elif event_type == "branch":
             branch = event_data.get("branch")
             result = event_data.get("result")
