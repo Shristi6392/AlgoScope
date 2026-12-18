@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 from backend.tracing.instrumentation import instrument_cpp_source
+from backend.tracing.ast_parser import CppSyntaxError
 from backend.tracing.parser import parse_runtime_events
 
 
@@ -154,6 +155,20 @@ def run_code(request: CodeRequest):
 
         execution_trace = parse_runtime_events(trace_output)
 
+        main_exited = any(
+            step.event == "function_exit"
+            and step.function == "main"
+            for step in execution_trace.steps
+        )
+
+        if result.returncode not in (0, 20, 124) and not main_exited:
+            if execution_trace.status == "completed":
+                execution_trace.status = "error"
+                execution_trace.error = (
+                    result.stderr.strip()
+                    or f"Program exited with code {result.returncode}."
+                )
+
         if result.returncode == 20:
             return {
                 "status": "compilation_failed",
@@ -171,13 +186,26 @@ def run_code(request: CodeRequest):
 
         return {
             "status": (
-                "completed" if result.returncode == 0
+                "completed" if result.returncode == 0 or main_exited
                 else "runtime_error"
             ),
             "output": result.stdout,
             "error": result.stderr,
             "exit_code": result.returncode,
             "execution_trace": execution_trace.to_dict()
+        }
+
+    except CppSyntaxError as error:
+        return {
+            "status": "compilation_failed",
+            "output": "",
+            "error": str(error),
+            "execution_trace": {
+                "status": "error",
+                "total_steps": 0,
+                "steps": [],
+                "error": "C++ compilation failed."
+            }
         }
 
     except subprocess.TimeoutExpired:

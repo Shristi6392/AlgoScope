@@ -274,15 +274,10 @@ function Visualizer() {
     if (validLine) {
       editorRef.current.revealLineInCenterIfOutsideViewport(line)
     }
-  }, [currentStep, executionTrace])
+  }, [currentStep, executionTrace, activeStep?.line])
 
   useEffect(() => {
     if (!isPlaying || steps.length === 0) return
-
-    if (currentStep >= steps.length - 1) {
-      setIsPlaying(false)
-      return
-    }
 
     const timer = window.setInterval(() => {
       setCurrentStep((previous) => {
@@ -432,7 +427,7 @@ function Visualizer() {
             <div className="call-stack-content">
               <div className="call-stack-list">
                 {callStack.length > 0 ? (
-                  [...callStack].reverse().map((frame, index) => {
+                  [...callStack].reverse().map((frame) => {
                     const isActive = frame.frame_id === activeFrame?.frame_id
                     const args = Object.entries(frame.args ?? {})
                     const locals = Object.entries(frame.locals ?? {})

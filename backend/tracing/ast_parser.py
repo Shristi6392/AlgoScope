@@ -115,6 +115,10 @@ def find_preprocessor_directives(source_bytes):
     return declarations
 
 
+class CppSyntaxError(Exception):
+    """Raised when Clang detects invalid C++ source code."""
+
+
 def parse_cpp_ast(cpp_file):
     cpp_path = Path(cpp_file).resolve()
 
@@ -135,7 +139,7 @@ def parse_cpp_ast(cpp_file):
     )
 
     if result.returncode != 0:
-        raise RuntimeError(result.stderr)
+        raise CppSyntaxError(result.stderr)
 
     ast = json.loads(result.stdout)
     declarations = []
