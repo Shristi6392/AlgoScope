@@ -323,6 +323,67 @@ def parse_runtime_events(output: str) -> ExecutionTrace:
                 )
             )
 
+        elif event_type == "priority_queue_update":
+            name = event_data.get("name")
+            values = event_data.get("values")
+            top = event_data.get("top")
+            operation = event_data.get("operation")
+
+            valid_values = (
+                isinstance(values, list)
+                and all(
+                    isinstance(value, int) and not isinstance(value, bool)
+                    for value in values
+                )
+            )
+
+            valid_top = (
+                (top is None and valid_values and not values)
+                or (
+                    valid_values
+                    and bool(values)
+                    and isinstance(top, int)
+                    and not isinstance(top, bool)
+                    and top == values[0]
+                )
+            )
+
+            if (
+                not isinstance(name, str)
+                or not name.isidentifier()
+                or not valid_values
+                or not valid_top
+                or operation not in ("initialize", "push", "pop")
+            ):
+                return ExecutionTrace(
+                    status="error",
+                    steps=steps,
+                    error="Invalid priority queue update event.",
+                )
+
+            current_variables[name] = VariableState(
+                value=copy.deepcopy(values),
+                initialized=True,
+                type="priority_queue<int>",
+            )
+
+            descriptions = {
+                "initialize": f"{name} initialized: {values}",
+                "push": f"{name}: push → {values} (top: {top})",
+                "pop": f"{name}: pop → {values} (top: {top})",
+            }
+
+            steps.append(
+                ExecutionStep(
+                    step_index=len(steps) + 1,
+                    line=line,
+                    event="priority_queue_update",
+                    variables=copy_variables(current_variables),
+                    function="main",
+                    description=descriptions[operation],
+                )
+            )
+
         elif event_type == "map_update":
             name = event_data.get("name")
             entries = event_data.get("entries")

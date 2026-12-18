@@ -346,6 +346,7 @@ function Visualizer() {
           {arrayEntries.map(([name, variable]) => {
             const isStack = variable.type === 'stack<int>'
             const isQueue = variable.type === 'queue<int>'
+            const isPriorityQueue = variable.type === 'priority_queue<int>'
             const isVector = variable.type === 'vector<int>'
             const isMap = variable.type === 'map<int,int>'
             const isSet = variable.type === 'set<int>'
@@ -359,6 +360,8 @@ function Visualizer() {
                       ? 'Stack Visualization'
                       : isQueue
                         ? 'Queue Visualization'
+                        : isPriorityQueue
+                          ? 'Priority Queue / Max-Heap'
                         : isVector
                           ? 'Vector Visualization'
                           : isMap
@@ -372,6 +375,8 @@ function Visualizer() {
                       ? `${name} (stack)`
                       : isQueue
                         ? `${name} (queue)`
+                        : isPriorityQueue
+                          ? `${name} (max-heap)`
                         : isVector
                           ? `${name} (vector)`
                           : isMap
@@ -385,12 +390,13 @@ function Visualizer() {
                 <div className={`array-cells ${
                   isStack ? 'stack-cells' :
                   isQueue ? 'queue-cells' :
+                  isPriorityQueue ? 'priority-queue-cells' :
                   isMap ? 'map-cells' :
                   isSet ? 'set-cells' : ''
                 }`}>
-                  {values.length === 0 && (isStack || isQueue) ? (
+                  {values.length === 0 && (isStack || isQueue || isPriorityQueue) ? (
                     <div className="stack-empty">
-                      {isQueue ? 'Queue is empty' : 'Stack is empty'}
+                      {isPriorityQueue ? 'Priority queue is empty' : isQueue ? 'Queue is empty' : 'Stack is empty'}
                     </div>
                   ) : (
                     values.map((value, index) => {
@@ -402,6 +408,7 @@ function Visualizer() {
                           className={`array-cell ${
                             isStack ? 'stack-cell' :
                             isQueue ? 'queue-cell' :
+                            isPriorityQueue ? 'priority-queue-cell' :
                             isMap ? 'map-cell' :
                             isSet ? 'set-cell' : ''
                           } ${
@@ -412,7 +419,9 @@ function Visualizer() {
                                   activeStep?.event === 'queue_update'
                                 )
                                 ? 'selected'
-                                : isMap && activeStep?.event === 'map_update'
+                                : isPriorityQueue && activeStep?.event === 'priority_queue_update'
+                                  ? 'selected'
+                                  : isMap && activeStep?.event === 'map_update'
                                   ? 'selected'
                                   : isSet && activeStep?.event === 'set_update'
                                     ? 'selected'
@@ -438,6 +447,8 @@ function Visualizer() {
                             <>
                               {isStack && index === 0 ? (
                                 <span className="stack-top-label">TOP</span>
+                              ) : isPriorityQueue && index === 0 ? (
+                                <span className="priority-queue-top-label">TOP</span>
                               ) : isQueue && index === 0 ? (
                                 <span className="queue-end-label">FRONT</span>
                               ) : isQueue && index === values.length - 1 ? (
@@ -463,6 +474,10 @@ function Visualizer() {
                       ? activeStep?.event === 'queue_update'
                         ? activeStep.description
                         : 'Queue order: FRONT → REAR'
+                      : isPriorityQueue
+                        ? activeStep?.event === 'priority_queue_update'
+                          ? activeStep.description
+                          : 'Max-heap order: highest priority → lowest priority'
                       : isVector
                         ? activeStep?.event === 'vector_update'
                           ? activeStep.description

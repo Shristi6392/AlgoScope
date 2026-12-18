@@ -204,6 +204,38 @@ namespace algoscope_runtime {
         }
     }
 
+    inline void emit_int_priority_queue(
+        const char* name,
+        const std::priority_queue<int>& values,
+        int line,
+        const char* operation
+    ) {
+        std::priority_queue<int> snapshot = values;
+        std::ofstream trace(__TRACE_PATH__, std::ios::app);
+
+        if (trace) {
+            trace << "{\"event\":\"priority_queue_update\","
+                  << "\"name\":\"" << name << "\","
+                  << "\"values\":[";
+
+            bool first = true;
+            while (!snapshot.empty()) {
+                if (!first) trace << ",";
+                trace << snapshot.top();
+                snapshot.pop();
+                first = false;
+            }
+
+            trace << "],\"top\":";
+            if (values.empty()) trace << "null";
+            else trace << values.top();
+
+            trace << ",\"line\":" << line
+                  << ",\"operation\":\"" << operation << "\"}"
+                  << '\n';
+        }
+    }
+
     inline void emit_int_vector(
         const char* name,
         const std::vector<int>& values,
@@ -417,6 +449,14 @@ def is_supported_int_queue(type_name):
     ) is not None
 
 
+def is_supported_int_priority_queue(type_name):
+    normalized = " ".join(type_name.split())
+    return re.fullmatch(
+        r"(?:class\s+)?(?:std::)?priority_queue\s*<\s*int\s*>",
+        normalized,
+    ) is not None
+
+
 def is_supported_int_map(type_name):
     normalized = " ".join(type_name.split())
     return re.fullmatch(
@@ -522,6 +562,14 @@ def instrument_cpp_source(
         and is_supported_int_queue(record.get("type", ""))
     }
 
+
+    supported_priority_queues = {
+        record["name"]: record
+        for record in records
+        if record.get("kind") == "variable"
+        and record.get("name")
+        and is_supported_int_priority_queue(record.get("type", ""))
+    }
 
     supported_maps = {
         record["name"]: record
@@ -634,6 +682,13 @@ def instrument_cpp_source(
     def add_queue_hook(position, name, line, operation):
         hook = (
             f'\nalgoscope_runtime::emit_int_queue('
+            f'"{name}", {name}, {line}, "{operation}");\n'
+        )
+        add_hook(position, hook)
+
+    def add_priority_queue_hook(position, name, line, operation):
+        hook = (
+            f'\nalgoscope_runtime::emit_int_priority_queue('
             f'"{name}", {name}, {line}, "{operation}");\n'
         )
         add_hook(position, hook)
@@ -786,6 +841,31 @@ def instrument_cpp_source(
                 and variable_end <= end
             ):
                 add_queue_hook(
+                    end, name, statement.get("line", 0), "initialize"
+                )
+
+    # Capture priority queue initialization snapshots.
+    for statement in declaration_statements:
+        start = statement.get("start_offset")
+        end = statement.get("end_exclusive")
+
+        if start is None or end is None:
+            continue
+
+        if not is_simple_statement(source_bytes, start):
+            continue
+
+        for name, variable in supported_priority_queues.items():
+            variable_start = variable.get("start_offset")
+            variable_end = variable.get("end_exclusive")
+
+            if (
+                variable_start is not None
+                and variable_end is not None
+                and start <= variable_start
+                and variable_end <= end
+            ):
+                add_priority_queue_hook(
                     end, name, statement.get("line", 0), "initialize"
                 )
 
@@ -1153,6 +1233,41 @@ def instrument_cpp_source(
             continue
 
         add_queue_hook(
+            statement_end,
+            name,
+            record.get("line", 0),
+            operation,
+        )
+
+    # Capture priority queue contents after push() and pop() operations.
+    for record in records:
+        if record.get("kind") != "container_operation":
+            continue
+
+        operation = record.get("name")
+        name = record.get("container_variable")
+
+        if operation not in {"push", "pop"}:
+            continue
+
+        if not name or name not in supported_priority_queues:
+            continue
+
+        start = record.get("start_offset")
+        end = record.get("end_exclusive")
+
+        if start is None or end is None:
+            continue
+
+        if not is_simple_statement(source_bytes, start):
+            continue
+
+        statement_end = find_statement_end(source_bytes, end)
+
+        if statement_end is None:
+            continue
+
+        add_priority_queue_hook(
             statement_end,
             name,
             record.get("line", 0),
